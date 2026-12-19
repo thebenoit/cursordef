@@ -33,6 +33,7 @@ describe("deriveBubbleViewModel", () => {
       showRating: false,
       ratedUp: false,
       ratedDown: false,
+      showSimpler: false,
     });
   });
 
@@ -75,6 +76,49 @@ describe("deriveBubbleViewModel", () => {
       errorMessage: "Pas de connexion",
       errorActions: [{ id: "retry", label: "Réessayer" }],
     });
+  });
+});
+
+describe("showSimpler", () => {
+  const SIMPLER: BubbleAction = { type: "simpler_requested" };
+  const FAILED: BubbleAction = { type: "definition", lookupId: 1, event: { kind: "failed", data: "Timeout" } };
+
+  // Shown only under a finished definition.
+  it("shows Plus simple when the definition is done", () => {
+    expect(deriveBubbleViewModel(stateAfter({}, CHUNK, DONE)).showSimpler).toBe(true);
+  });
+
+  // Hidden while loading, streaming, on errors and after capture failures.
+  it.each<[string, () => BubbleState]>([
+    ["loading", () => stateAfter({})],
+    ["streaming", () => stateAfter({}, CHUNK)],
+    ["AI error", () => stateAfter({}, CHUNK, FAILED)],
+    ["empty answer", () => stateAfter({}, DONE)],
+    ["capture error", () => stateAfter({ capture_error: "Unreadable" })],
+    ["simpler loading", () => stateAfter({}, CHUNK, DONE, SIMPLER)],
+    ["simpler streaming", () => stateAfter({}, CHUNK, DONE, SIMPLER, CHUNK)],
+  ])("hides Plus simple while %s", (_label, build) => {
+    expect(deriveBubbleViewModel(build()).showSimpler).toBe(false);
+  });
+
+  // Not offered again under the simpler answer.
+  it("hides Plus simple under the simpler answer", () => {
+    const simplified = stateAfter({}, CHUNK, DONE, SIMPLER, CHUNK, DONE);
+    expect(deriveBubbleViewModel(simplified)).toMatchObject({ showSimpler: false, showRating: true, definitionText: "Définition." });
+  });
+
+  // Loading line shown while the simpler answer is requested; old text gone.
+  it("shows the loader and no old text while simplifying", () => {
+    expect(deriveBubbleViewModel(stateAfter({}, CHUNK, DONE, SIMPLER))).toMatchObject({
+      showLoading: true,
+      definitionText: "",
+      showRating: false,
+    });
+  });
+
+  // The label is the exact French text.
+  it("uses the French label", () => {
+    expect(UI_LABELS.simpler).toBe("Plus simple");
   });
 });
 

@@ -4,6 +4,7 @@
 import { listen } from "@tauri-apps/api/event";
 import {
   INITIAL_BUBBLE_STATE,
+  canExplainSimpler,
   canRetry,
   isForCurrentLookup,
   planRatingSubmission,
@@ -119,6 +120,20 @@ async function retryCurrentLookup(): Promise<void> {
   }
 }
 
+/** Plus simple: switch to loading, then ask Rust to re-explain the lookup in simpler terms. */
+async function explainCurrentDefinitionSimpler(): Promise<void> {
+  if (!canExplainSimpler(state) || state.lookupId === null) return;
+  const lookupId = state.lookupId;
+  dispatch({ type: "simpler_requested" });
+  try {
+    await commands.explainSimpler(lookupId);
+  } catch (error) {
+    logCommandFailure("explain_simpler", error);
+    // Same rule as a failed retry: only the lookup still on screen shows the error.
+    if (state.lookupId === lookupId) dispatch({ type: "simpler_failed" });
+  }
+}
+
 /** Ouvrir les réglages: opens onboarding and closes the bubble that would hide it. */
 async function openSettings(): Promise<void> {
   try {
@@ -168,8 +183,10 @@ function preventFocusOnMouseDown(root: HTMLElement): void {
 function bindUserControls(view: BubbleElements): void {
   preventFocusOnMouseDown(view.root);
   view.closeButton.addEventListener("click", () => closeBubbleWindow());
+  view.simpler.addEventListener("click", () => void explainCurrentDefinitionSimpler());
   view.rateUp.addEventListener("click", () => void rateCurrentDefinition("up"));
-  view.rateDown.addEventListener("click", () => void rateCurrentDefinition("down"));  view.errorActions.addEventListener("click", handleErrorActionsClick);
+  view.rateDown.addEventListener("click", () => void rateCurrentDefinition("down"));
+  view.errorActions.addEventListener("click", handleErrorActionsClick);
 }
 
 /** Boots the bubble once the DOM is parsed. */

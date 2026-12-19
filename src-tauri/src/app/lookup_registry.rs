@@ -8,7 +8,7 @@ use std::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::app::usage_record::LookupUsage;
-use crate::domain::{DefinitionRequest, Rating};
+use crate::domain::{DefinitionRequest, ExplanationLevel, Rating};
 
 /// The lookup currently owning the bubble.
 #[derive(Debug)]
@@ -138,6 +138,19 @@ impl LookupRegistry {
         })?
     }
 
+    /// "Plus simple": switches the stored request to `ExplanationLevel::Simpler`, then restarts
+    /// like a retry (same id, fresh token). Later retries keep the simpler level.
+    pub fn restart_for_simpler(
+        &self,
+        lookup_id: u64,
+        requested_at: Instant,
+    ) -> Result<RetryTicket, LookupRegistryError> {
+        self.update_if_current(lookup_id, |active| {
+            set_request_level(active, ExplanationLevel::Simpler);
+            restart_active_attempt(active, requested_at)
+        })?
+    }
+
     /// Runs `update` on the active lookup when its id matches.
     fn update_if_current<T>(
         &self,
@@ -167,6 +180,13 @@ fn rate_active_usage(active: &mut ActiveLookup, rating: Rating) -> bool {
             true
         }
         None => false,
+    }
+}
+
+/// Changes the wording level of the stored request (no-op after a capture error).
+fn set_request_level(active: &mut ActiveLookup, level: ExplanationLevel) {
+    if let Some(request) = active.request.as_mut() {
+        request.level = level;
     }
 }
 
@@ -204,6 +224,7 @@ mod tests {
             term: "churn".into(),
             context: None,
             language: "fr".into(),
+            level: ExplanationLevel::Standard,
         }
     }
 
@@ -322,6 +343,147 @@ mod tests {
         let (lookup_id, _, _) = registry.begin_lookup();
         let result = registry.restart_for_retry(lookup_id, Instant::now());
         assert_eq!(result.err(), Some(LookupRegistryError::NothingToRetry));
+    }
+
+    // --- "Plus simple" ---
+
+    /// The level of the request stored for the active lookup.
+    fn active_level(registry: &LookupRegistry) -> Option<ExplanationLevel> {
+        registry
+            .lock_active()
+            .as_ref()
+            .and_then(|active| active.request.as_ref())
+            .map(|request| request.level)
+    }
+
+    #[test]
+    fn simpler_keeps_the_id_and_the_request_but_switches_the_level() {
+        let now = Instant::now();
+        let (registry, lookup_id, _) = registry_with_definition(now);
+        let ticket = registry.restart_for_simpler(lookup_id, now).unwrap();
+        let expected = DefinitionRequest {
+            level: ExplanationLevel::Simpler,
+            ..request()
+        };
+        assert_eq!(ticket.request, expected);
+        assert_eq!(active_level(&registry), Some(ExplanationLevel::Simpler));
+        assert!(registry.is_current(lookup_id));
+    }
+
+    #[test]
+    fn simpler_while_streaming_cancels_the_running_attempt() {
+        let now = Instant::now();
+        let (registry, lookup_id, streaming_cancel) = registry_with_definition(now);
+        let ticket = registry.restart_for_simpler(lookup_id, now).unwrap();
+        assert!(streaming_cancel.is_cancelled());
+        assert!(!ticket.cancel.is_cancelled());
+    }
+
+    #[test]
+    fn simpler_twice_stays_simpler_and_cancels_the_previous_simpler_attempt() {
+        let now = Instant::now();
+        let (registry, lookup_id, _) = registry_with_definition(now);
+        let first = registry.restart_for_simpler(lookup_id, now).unwrap();
+        let second = registry.restart_for_simpler(lookup_id, now).unwrap();
+        assert!(first.cancel.is_cancelled());
+        assert!(!second.cancel.is_cancelled());
+        assert_eq!(second.request.level, ExplanationLevel::Simpler);
+    }
+
+    #[test]
+    fn retry_after_simpler_keeps_the_simpler_level() {
+        let now = Instant::now();
+        let (registry, lookup_id, _) = registry_with_definition(now);
+        let simpler = registry.restart_for_simpler(lookup_id, now).unwrap();
+        let retried = registry.restart_for_retry(lookup_id, now).unwrap();
+        assert!(simpler.cancel.is_cancelled());
+        assert_eq!(retried.request.level, ExplanationLevel::Simpler);
+    }
+
+    #[test]
+    fn retry_without_simpler_stays_standard() {
+        let now = Instant::now();
+        let (registry, lookup_id, _) = registry_with_definition(now);
+        let retried = registry.restart_for_retry(lookup_id, now).unwrap();
+        assert_eq!(retried.request.level, ExplanationLevel::Standard);
+    }
+
+    #[test]
+    fn simpler_of_an_unknown_lookup_is_refused_and_changes_nothing() {
+        let now = Instant::now();
+        let (registry, lookup_id, cancel) = registry_with_definition(now);
+        let result = registry.restart_for_simpler(lookup_id + 1, now);
+        assert_eq!(result.err(), Some(LookupRegistryError::NotActive));
+        assert!(!cancel.is_cancelled());
+        assert_eq!(active_level(&registry), Some(ExplanationLevel::Standard));
+    }
+
+    #[test]
+    fn simpler_of_a_replaced_lookup_does_not_touch_the_newer_one() {
+        let registry = LookupRegistry::default();
+        let (first, _, _) = registry.begin_lookup();
+        let (second, second_cancel, _) = registry.begin_lookup();
+        assert!(registry.attach_definition(second, request(), usage(Instant::now())));
+        let result = registry.restart_for_simpler(first, Instant::now());
+        assert_eq!(result.err(), Some(LookupRegistryError::NotActive));
+        assert!(!second_cancel.is_cancelled());
+        assert_eq!(active_level(&registry), Some(ExplanationLevel::Standard));
+    }
+
+    #[test]
+    fn simpler_of_a_closed_lookup_is_refused() {
+        let now = Instant::now();
+        let (registry, lookup_id, _) = registry_with_definition(now);
+        registry.take_active(Some(lookup_id));
+        let result = registry.restart_for_simpler(lookup_id, now);
+        assert_eq!(result.err(), Some(LookupRegistryError::NotActive));
+    }
+
+    #[test]
+    fn simpler_after_a_capture_error_is_refused() {
+        let registry = LookupRegistry::default();
+        let (lookup_id, cancel, _) = registry.begin_lookup();
+        let result = registry.restart_for_simpler(lookup_id, Instant::now());
+        assert_eq!(result.err(), Some(LookupRegistryError::NothingToRetry));
+        assert!(!cancel.is_cancelled());
+    }
+
+    #[test]
+    fn new_press_cancels_a_simpler_attempt() {
+        let now = Instant::now();
+        let (registry, lookup_id, _) = registry_with_definition(now);
+        let ticket = registry.restart_for_simpler(lookup_id, now).unwrap();
+        let (_, _, previous) = registry.begin_lookup();
+        assert!(ticket.cancel.is_cancelled());
+        assert_eq!(previous.map(|lookup| lookup.lookup_id), Some(lookup_id));
+    }
+
+    #[test]
+    fn closing_cancels_a_simpler_attempt() {
+        let now = Instant::now();
+        let (registry, lookup_id, _) = registry_with_definition(now);
+        let ticket = registry.restart_for_simpler(lookup_id, now).unwrap();
+        registry.take_active(None);
+        assert!(ticket.cancel.is_cancelled());
+    }
+
+    #[test]
+    fn simpler_restarts_the_latency_measurement_and_clears_the_rating() {
+        let now = Instant::now();
+        let (registry, lookup_id, _) = registry_with_definition(now);
+        registry.record_first_token(lookup_id, now + Duration::from_millis(100));
+        registry.set_rating(lookup_id, Rating::Up).unwrap();
+        let simpler_at = now + Duration::from_secs(2);
+        registry.restart_for_simpler(lookup_id, simpler_at).unwrap();
+        registry.record_first_token(lookup_id, simpler_at + Duration::from_millis(250));
+        let event = registry
+            .take_active(None)
+            .unwrap()
+            .usage
+            .unwrap()
+            .into_usage_event(simpler_at);
+        assert_eq!(event.first_token_latency_ms, Some(250));
+        assert_eq!(event.rating, Rating::None);
     }
 
     #[test]

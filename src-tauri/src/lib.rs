@@ -44,6 +44,7 @@ pub fn run() {
             commands::get_feature_flags,
             commands::rate_definition,
             commands::retry_lookup,
+            commands::explain_simpler,
             commands::copy_text,
             commands::open_onboarding,
             commands::close_bubble,

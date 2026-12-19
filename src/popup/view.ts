@@ -13,6 +13,7 @@ export interface BubbleElements {
   text: HTMLElement;
   error: HTMLElement;
   errorActions: HTMLElement;
+  simpler: HTMLButtonElement;
   rateUp: HTMLButtonElement;
   rateDown: HTMLButtonElement;
 }
@@ -36,6 +37,7 @@ export function queryBubbleElements(doc: Document): BubbleElements | null {
     text: findElement(doc, "bubble-text"),
     error: findElement(doc, "bubble-error"),
     errorActions: findElement(doc, "bubble-error-actions"),
+    simpler: findElement<HTMLButtonElement>(doc, "bubble-simpler"),
     rateUp: findElement<HTMLButtonElement>(doc, "bubble-rate-up"),
     rateDown: findElement<HTMLButtonElement>(doc, "bubble-rate-down"),
   };
@@ -91,8 +93,9 @@ function createErrorActionButton(action: ErrorActionButton): HTMLButtonElement {
   return button;
 }
 
-/** Rating thumbs with their pressed state (the logo is static markup). */
+/** "Plus simple" and rating thumbs with their pressed state (the logo is static markup). */
 function renderFooter(elements: BubbleElements, view: BubbleViewModel): void {
+  elements.simpler.hidden = !view.showSimpler;
   renderToggleButton(elements.rateUp, view.showRating, view.ratedUp);
   renderToggleButton(elements.rateDown, view.showRating, view.ratedDown);
 }

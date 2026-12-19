@@ -14,6 +14,11 @@ export function retryLookup(lookupId: number): Promise<void> {
   return invoke<void>("retry_lookup", { lookupId });
 }
 
+/** Asks Rust to re-explain the same lookup in simpler terms (Plus simple). */
+export function explainSimpler(lookupId: number): Promise<void> {
+  return invoke<void>("explain_simpler", { lookupId });
+}
+
 /** Opens the onboarding window (API key and permissions settings). */
 export function openOnboarding(): Promise<void> {
   return invoke<void>("open_onboarding");

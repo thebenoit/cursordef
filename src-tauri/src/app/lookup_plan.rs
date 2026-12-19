@@ -2,7 +2,9 @@
 //! selection becomes a `DefinitionRequest` plus the bubble's "sans contexte" flag.
 
 use crate::ai::prompt::{detect_answer_language, usable_context};
-use crate::domain::{BubbleShowPayload, CaptureError, CapturedSelection, DefinitionRequest};
+use crate::domain::{
+    BubbleShowPayload, CaptureError, CapturedSelection, DefinitionRequest, ExplanationLevel,
+};
 
 /// What the bubble needs to start streaming a definition.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,6 +32,8 @@ pub fn prepare_definition(selection: &CapturedSelection) -> PreparedDefinition {
             // The client cleans and clamps the raw context itself.
             context: selection.context.clone(),
             language,
+            // Every shortcut press starts at the regular level; only "Plus simple" changes it.
+            level: ExplanationLevel::Standard,
         },
         has_context: cleaned_context.is_some(),
     }
@@ -119,6 +123,14 @@ mod tests {
             Some("We only have six months of runway left, so the board wants a plan by Friday."),
         ));
         assert_eq!(prepared.request.language, "en");
+    }
+
+    #[test]
+    fn new_lookups_start_at_the_standard_level() {
+        let with_context = prepare_definition(&selection("KPI", Some("Nos KPI baissent.")));
+        let without_context = prepare_definition(&selection("KPI", None));
+        assert_eq!(with_context.request.level, ExplanationLevel::Standard);
+        assert_eq!(without_context.request.level, ExplanationLevel::Standard);
     }
 
     #[test]

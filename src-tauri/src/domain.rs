@@ -80,6 +80,17 @@ pub trait SelectionCapture: Send + Sync {
 
 // --- AI definition ---
 
+/// How simply the definition must be worded ("Plus simple" asks for `Simpler`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExplanationLevel {
+    /// The regular "comme à un enfant de cinq ans" definition.
+    #[default]
+    Standard,
+    /// Even simpler: one or two very short sentences and an everyday example.
+    Simpler,
+}
+
 /// Input for one definition lookup.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DefinitionRequest {
@@ -87,6 +98,9 @@ pub struct DefinitionRequest {
     pub context: Option<String>,
     /// ISO 639-1 language code the answer must be written in.
     pub language: String,
+    /// Wording level; kept by "Réessayer" / "Régénérer" for the same lookup.
+    #[serde(default)]
+    pub level: ExplanationLevel,
 }
 
 /// OpenAI-compatible provider settings (the API key lives in the OS keychain, not here).
@@ -211,6 +225,31 @@ mod tests {
         };
         let expected = json!({"lookup_id": 2, "event": {"kind": "failed", "data": "RateLimited"}});
         assert_eq!(serde_json::to_value(&payload).unwrap(), expected);
+    }
+
+    #[test]
+    fn explanation_level_defaults_to_standard() {
+        assert_eq!(ExplanationLevel::default(), ExplanationLevel::Standard);
+    }
+
+    #[test]
+    fn explanation_level_serializes_as_snake_case() {
+        assert_eq!(
+            serde_json::to_value(ExplanationLevel::Standard).unwrap(),
+            json!("standard")
+        );
+        assert_eq!(
+            serde_json::to_value(ExplanationLevel::Simpler).unwrap(),
+            json!("simpler")
+        );
+    }
+
+    #[test]
+    fn request_without_level_deserializes_as_standard() {
+        let request: DefinitionRequest =
+            serde_json::from_value(json!({"term": "churn", "context": null, "language": "fr"}))
+                .unwrap();
+        assert_eq!(request.level, ExplanationLevel::Standard);
     }
 
     #[test]
