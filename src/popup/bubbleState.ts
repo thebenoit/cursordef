@@ -22,6 +22,8 @@ export interface BubbleState {
   /** Definition text received so far (kept when the stream fails). */
   text: string;
   error: VisibleError | null;
+  /** True when the lookup stopped at capture (no AI request: no retry, no "sans contexte"). */
+  captureFailed: boolean;
   rating: Rating;
   /** True briefly after "Copier" succeeded. */
   copied: boolean;
@@ -44,6 +46,7 @@ export const INITIAL_BUBBLE_STATE: BubbleState = {
   hasContext: true,
   text: "",
   error: null,
+  captureFailed: false,
   rating: "none",
   copied: false,
 };
@@ -84,8 +87,8 @@ function applyShow(payload: BubbleShowPayload): BubbleState {
   // Capture failed: show the error, or hide silently (nothing selected, password, excluded app).
   const presentation = presentCaptureError(payload.capture_error);
   return presentation.visibility === "hide"
-    ? { ...fresh, phase: "hidden" }
-    : { ...fresh, phase: "error", error: presentation };
+    ? { ...fresh, phase: "hidden", captureFailed: true }
+    : { ...fresh, phase: "error", error: presentation, captureFailed: true };
 }
 
 /** True while a definition is expected (stale events from a cancelled lookup are ignored). */
@@ -129,10 +132,14 @@ function applyFailure(state: BubbleState, presentation: ErrorPresentation): Bubb
 
 /** Restarts the current lookup from a clean loading state. */
 function applyRetryRequested(state: BubbleState): BubbleState {
-  if (state.lookupId === null || isAwaitingDefinition(state) || state.phase === "hidden") {
-    return state;
-  }
+  if (!canRetry(state)) return state;
   return { ...state, phase: "loading", text: "", error: null, rating: "none", copied: false };
+}
+
+/** Retry applies only to a finished AI lookup (a capture failure has nothing to resend). */
+export function canRetry(state: BubbleState): boolean {
+  if (state.lookupId === null || state.captureFailed) return false;
+  return state.phase === "done" || state.phase === "error";
 }
 
 /** Ratings make sense only for a finished (or interrupted) non-empty definition. */
