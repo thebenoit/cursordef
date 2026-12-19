@@ -192,13 +192,7 @@ pub fn copy_selection_to_clipboard<B: ClipboardBackend>(
     clock: &impl Clock,
     timing: &ClipboardGuardTiming,
 ) -> Result<CopiedSelection<B::Snapshot>, CopyFailure<B::Snapshot>> {
-    // A held modifier would turn Cmd+C into another shortcut of the frontmost app.
-    if !backend.wait_until_modifiers_released(timing.modifier_release_timeout) {
-        return Err(CopyFailure::ClipboardUntouched);
-    }
-    let before = backend.change_count().map_err(|_| CopyFailure::ClipboardUntouched)?;
-    // Without a snapshot the user's clipboard could not be restored: do not copy.
-    let snapshot = backend.save_all_formats().map_err(|_| CopyFailure::ClipboardUntouched)?;
+    let (before, snapshot) = prepare_clipboard_for_copy(backend, timing)?;
     if backend.send_copy_shortcut().is_err() {
         return Err(CopyFailure::ShortcutFailed { before, snapshot });
     }
@@ -207,6 +201,22 @@ pub fn copy_selection_to_clipboard<B: ClipboardBackend>(
     };
     let settled = wait_for_copied_text_to_settle(backend, clock, first_change, timing);
     Ok(CopiedSelection { text: settled.text, reference: settled.reference, snapshot })
+}
+
+/// Steps 1–2: waits for the modifiers, then reads the counter and saves every format.
+/// Any failure here happens before the clipboard is touched.
+fn prepare_clipboard_for_copy<B: ClipboardBackend>(
+    backend: &B,
+    timing: &ClipboardGuardTiming,
+) -> Result<(ChangeCount, B::Snapshot), CopyFailure<B::Snapshot>> {
+    // A held modifier would turn Cmd+C into another shortcut of the frontmost app.
+    if !backend.wait_until_modifiers_released(timing.modifier_release_timeout) {
+        return Err(CopyFailure::ClipboardUntouched);
+    }
+    let before = backend.change_count().map_err(|_| CopyFailure::ClipboardUntouched)?;
+    // Without a snapshot the user's clipboard could not be restored: do not copy.
+    let snapshot = backend.save_all_formats().map_err(|_| CopyFailure::ClipboardUntouched)?;
+    Ok((before, snapshot))
 }
 
 /// Restore step: puts the snapshot back only if nobody changed the clipboard since `reference`.
@@ -644,6 +654,49 @@ mod tests {
         let outcome = run(&os);
         assert_eq!(outcome.text, Err(CaptureError::Unreadable));
         assert_eq!(outcome.restore, RestoreDecision::NotNeeded);
+    }
+
+    #[test]
+    fn failed_shortcut_that_still_changed_clipboard_restores() {
+        let os = FakeOs::new(vec![]);
+        let failure = CopyFailure::ShortcutFailed { before: 100, snapshot: Some("OLD SECRET".into()) };
+        os.user_copies("half-sent copy");
+        let outcome = outcome_for_copy_failure(&os, failure);
+        assert_eq!(outcome.text, Err(CaptureError::Unreadable));
+        assert_eq!(outcome.restore, RestoreDecision::Restored);
+        assert_eq!(*os.clipboard_text.borrow(), Some("OLD SECRET".to_string()));
+    }
+
+    #[test]
+    fn failed_shortcut_with_unreadable_counter_skips_restore() {
+        let os = FakeOs::new(vec![]);
+        os.counter_readable.set(false);
+        let failure = CopyFailure::ShortcutFailed { before: 100, snapshot: Some("OLD".into()) };
+        let outcome = outcome_for_copy_failure(&os, failure);
+        assert_eq!(outcome.restore, RestoreDecision::SkippedCounterUnreadable);
+        assert!(os.restored.borrow().is_none());
+    }
+
+    #[test]
+    fn counter_unreadable_during_wait_is_unreadable_without_reading_text() {
+        let os = FakeOs::new(vec![(50, ClipboardWrite::Text("x"))]);
+        let timing = ClipboardGuardTiming::default();
+        let before = 100;
+        os.counter_readable.set(false);
+        assert_eq!(wait_for_counter_change(&os, &os, before, &timing), None);
+        assert_eq!(os.read_text_calls.get(), 0);
+    }
+
+    #[test]
+    fn copied_text_never_readable_settles_at_deadline_as_nothing_selected() {
+        let os = FakeOs::new(vec![(10, ClipboardWrite::NonText)]);
+        let timing = ClipboardGuardTiming::default();
+        let Ok(copied) = copy_selection_to_clipboard(&os, &os, &timing) else {
+            panic!("copy should succeed");
+        };
+        assert_eq!(copied.text, None);
+        assert_eq!(copied.reference, 101);
+        assert!(os.now_ms.get() >= timing.settle_timeout.as_millis() as u64);
     }
 
     #[test]

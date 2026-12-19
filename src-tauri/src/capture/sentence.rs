@@ -96,23 +96,30 @@ fn span_overlaps_selection(span: &Range<usize>, start: usize, end: usize) -> boo
 /// and line breaks (paragraphs, list items, titles without punctuation).
 pub fn sentence_spans(text: &str) -> Vec<Range<usize>> {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
-    let mut spans = Vec::new();
-    let mut span_start = 0;
-    let mut index = 0;
-    // Scan once, closing a span at every boundary.
-    while index < chars.len() {
-        if let Some(span_end_index) = sentence_end_index(&chars, index) {
-            let span_end = byte_index_after(&chars, span_end_index, text.len());
-            spans.push(span_start..span_end);
-            span_start = span_end;
-            index = span_end_index + 1;
-        } else {
-            index += 1;
-        }
-    }
+    let mut spans = terminated_sentence_spans(&chars, text.len());
+    let span_start = spans.last().map_or(0, |span| span.end);
     // Trailing text without terminator is the last sentence.
     if span_start < text.len() {
         spans.push(span_start..text.len());
+    }
+    spans
+}
+
+/// Spans of every sentence closed by a boundary, scanning the chars once.
+fn terminated_sentence_spans(chars: &[(usize, char)], text_len: usize) -> Vec<Range<usize>> {
+    let mut spans = Vec::new();
+    let mut span_start = 0;
+    let mut index = 0;
+    while index < chars.len() {
+        // Not a boundary: keep scanning.
+        let Some(span_end_index) = sentence_end_index(chars, index) else {
+            index += 1;
+            continue;
+        };
+        let span_end = byte_index_after(chars, span_end_index, text_len);
+        spans.push(span_start..span_end);
+        span_start = span_end;
+        index = span_end_index + 1;
     }
     spans
 }
