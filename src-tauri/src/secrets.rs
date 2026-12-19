@@ -4,6 +4,8 @@
 //! Keychain calls are blocking; call these functions from a blocking context
 //! (e.g. `tauri::async_runtime::spawn_blocking`) when inside async code.
 
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+
 use serde::{Serialize, Serializer};
 
 /// Keychain service name (one entry per app).
@@ -74,6 +76,93 @@ impl SecretStore for OsKeychainStore {
     }
 }
 
+/// Cached answer of the last successful read:
+/// `Some(Some(secret))` = known present, `Some(None)` = known absent, `None` = not read yet.
+type CachedSecret = Option<Option<String>>;
+
+/// Wraps a store so the secret is read at most once until the next write or erase.
+/// Avoids a macOS keychain prompt on every definition request.
+/// Intentionally not `Debug`: the cache holds the secret in clear.
+pub struct CachingSecretStore<S: SecretStore> {
+    inner: S,
+    cache: Mutex<CachedSecret>,
+}
+
+impl<S: SecretStore> CachingSecretStore<S> {
+    /// Wraps `inner` with an empty cache (first read goes to `inner`).
+    pub fn new(inner: S) -> Self {
+        Self { inner, cache: Mutex::new(None) }
+    }
+
+    /// Locks the cache; a poisoned lock is recovered since the cached value stays consistent.
+    fn lock_cache(&self) -> MutexGuard<'_, CachedSecret> {
+        self.cache.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Forgets the cached answer so the next read goes back to `inner`.
+    fn invalidate_cached_secret(&self) {
+        *self.lock_cache() = None;
+    }
+
+    /// Serves the cached answer, or reads `inner` once and caches a definitive answer.
+    /// The lock is held during the read so concurrent callers trigger a single keychain access.
+    fn cached_value_or_read_from_keychain(&self) -> Result<String, keyring::Error> {
+        let mut cache = self.lock_cache();
+        // Cache hit: answer without touching the keychain.
+        if let Some(known) = cache.as_ref() {
+            return answer_from_cache(known);
+        }
+        // Cache miss: read once, remember only definitive answers.
+        let fresh = self.inner.read_secret();
+        if let Some(definitive) = cacheable_answer(&fresh) {
+            *cache = Some(definitive);
+        }
+        fresh
+    }
+}
+
+/// Turns a cached answer back into a store result (absent becomes `NoEntry`).
+fn answer_from_cache(known: &Option<String>) -> Result<String, keyring::Error> {
+    known.clone().ok_or(keyring::Error::NoEntry)
+}
+
+/// Definitive answers worth caching: a secret, or its absence. Other errors may be transient.
+fn cacheable_answer(result: &Result<String, keyring::Error>) -> Option<Option<String>> {
+    match result {
+        Ok(secret) => Some(Some(secret.clone())),
+        Err(keyring::Error::NoEntry) => Some(None),
+        Err(_) => None,
+    }
+}
+
+impl<S: SecretStore> SecretStore for CachingSecretStore<S> {
+    fn write_secret(&self, secret: &str) -> Result<(), keyring::Error> {
+        // Whatever the outcome, the stored value may have changed: drop the cache.
+        let outcome = self.inner.write_secret(secret);
+        self.invalidate_cached_secret();
+        outcome
+    }
+
+    fn read_secret(&self) -> Result<String, keyring::Error> {
+        self.cached_value_or_read_from_keychain()
+    }
+
+    fn erase_secret(&self) -> Result<(), keyring::Error> {
+        // Whatever the outcome, the stored value may have changed: drop the cache.
+        let outcome = self.inner.erase_secret();
+        self.invalidate_cached_secret();
+        outcome
+    }
+}
+
+/// Process-wide cached view of the OS keychain entry.
+static SHARED_KEYCHAIN_STORE: OnceLock<CachingSecretStore<OsKeychainStore>> = OnceLock::new();
+
+/// The cached OS keychain store shared by the whole app (keychain read at most once per launch).
+fn shared_keychain_store() -> &'static CachingSecretStore<OsKeychainStore> {
+    SHARED_KEYCHAIN_STORE.get_or_init(|| CachingSecretStore::new(OsKeychainStore))
+}
+
 /// Compile-time default API key injected via `CURSORDEF_DEFAULT_API_KEY`, if any.
 /// Never committed to git; set locally or in CI secrets for bundled builds.
 pub fn bundled_default_api_key() -> Option<String> {
@@ -87,22 +176,22 @@ pub fn has_bundled_default_api_key() -> bool {
 
 /// Validates then stores the key in the OS keychain (surrounding spaces are trimmed).
 pub fn save_api_key(raw_key: &str) -> Result<(), SecretsError> {
-    save_api_key_in(&OsKeychainStore, raw_key)
+    save_api_key_in(shared_keychain_store(), raw_key)
 }
 
 /// Reads the effective API key: user's keychain key first, else the bundled default key.
 pub fn load_api_key() -> Result<Option<String>, SecretsError> {
-    resolve_api_key_from(&OsKeychainStore, option_env!("CURSORDEF_DEFAULT_API_KEY"))
+    resolve_api_key_from(shared_keychain_store(), option_env!("CURSORDEF_DEFAULT_API_KEY"))
 }
 
 /// Removes the user's key from the OS keychain; succeeds when there was none.
 pub fn delete_api_key() -> Result<(), SecretsError> {
-    delete_api_key_from(&OsKeychainStore)
+    delete_api_key_from(shared_keychain_store())
 }
 
 /// True when the user has saved their own key in the OS keychain.
 pub fn has_user_api_key() -> bool {
-    matches!(load_api_key_from(&OsKeychainStore), Ok(Some(_)))
+    matches!(load_api_key_from(shared_keychain_store()), Ok(Some(_)))
 }
 
 /// True when an effective key is available (user's keychain key or bundled default).
@@ -417,6 +506,142 @@ mod tests {
         assert_eq!(load_api_key_from(&cached), Err(SecretsError::AccessDenied));
         assert_eq!(load_api_key_from(&cached), Err(SecretsError::AccessDenied));
         assert_eq!(cached.inner.reads.get(), 2);
+    }
+
+    // --- Concurrency / multi-threaded stress tests ---
+
+    /// Thread-safe in-memory store for multi-threaded `CachingSecretStore` tests.
+    struct ConcurrentFakeStore {
+        secret: Mutex<Option<String>>,
+        reads: std::sync::atomic::AtomicUsize,
+    }
+
+    impl ConcurrentFakeStore {
+        /// Creates a thread-safe store pre-filled with a secret.
+        fn holding(secret: &str) -> Self {
+            Self {
+                secret: Mutex::new(Some(secret.to_string())),
+                reads: std::sync::atomic::AtomicUsize::new(0),
+            }
+        }
+
+        /// Returns how many times `read_secret` was called across all threads.
+        fn read_count(&self) -> usize {
+            self.reads.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl SecretStore for ConcurrentFakeStore {
+        fn write_secret(&self, secret: &str) -> Result<(), keyring::Error> {
+            *self.secret.lock().unwrap_or_else(PoisonError::into_inner) = Some(secret.to_string());
+            Ok(())
+        }
+
+        fn read_secret(&self) -> Result<String, keyring::Error> {
+            self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.secret
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+                .ok_or(keyring::Error::NoEntry)
+        }
+
+        fn erase_secret(&self) -> Result<(), keyring::Error> {
+            self.secret
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+                .map(|_| ())
+                .ok_or(keyring::Error::NoEntry)
+        }
+    }
+
+    /// Spawns `thread_count` threads synchronized on a barrier to read simultaneously.
+    fn run_synchronized_cold_reads(
+        store: std::sync::Arc<CachingSecretStore<ConcurrentFakeStore>>,
+        thread_count: usize,
+    ) -> Vec<Result<Option<String>, SecretsError>> {
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(thread_count));
+        let mut handles = Vec::with_capacity(thread_count);
+        for _ in 0..thread_count {
+            let store = std::sync::Arc::clone(&store);
+            let barrier = std::sync::Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                // Release all reader threads together to maximize contention on the cold cache.
+                barrier.wait();
+                load_api_key_from(store.as_ref())
+            }));
+        }
+        handles.into_iter().map(|h| h.join().expect("reader thread panicked")).collect()
+    }
+
+    /// Many threads hitting a cold cache at once must trigger only one underlying keychain read.
+    #[test]
+    fn concurrent_cold_reads_hit_the_keychain_only_once() {
+        let store = std::sync::Arc::new(CachingSecretStore::new(ConcurrentFakeStore::holding("sk-shared")));
+        let results = run_synchronized_cold_reads(std::sync::Arc::clone(&store), 16);
+        for result in results {
+            assert_eq!(result, Ok(Some("sk-shared".to_string())));
+        }
+        assert_eq!(store.inner.read_count(), 1);
+    }
+
+    /// Parallel readers, writers, and deleters must never deadlock or return corrupted keys.
+    #[test]
+    fn concurrent_reads_and_writes_never_deadlock_or_corrupt() {
+        let store = std::sync::Arc::new(CachingSecretStore::new(ConcurrentFakeStore::holding("sk-v0")));
+        let valid_keys = ["sk-v0", "sk-v1", "sk-v2"];
+        let mut handles = Vec::new();
+
+        // Spawn reader threads continuously loading the key.
+        for _ in 0..6 {
+            let store = std::sync::Arc::clone(&store);
+            handles.push(std::thread::spawn(move || {
+                for _ in 0..50 {
+                    let loaded = load_api_key_from(store.as_ref()).expect("load should succeed");
+                    if let Some(key) = loaded {
+                        assert!(valid_keys.contains(&key.as_str()), "unexpected key: {key}");
+                    }
+                }
+            }));
+        }
+
+        // Spawn writer/deleter threads alternating updates and erasures.
+        for worker in 0..2 {
+            let store = std::sync::Arc::clone(&store);
+            let key = if worker == 0 { "sk-v1" } else { "sk-v2" };
+            handles.push(std::thread::spawn(move || {
+                for round in 0..25 {
+                    if round % 3 == 0 {
+                        assert_eq!(delete_api_key_from(store.as_ref()), Ok(()));
+                    } else {
+                        assert_eq!(save_api_key_in(store.as_ref(), key), Ok(()));
+                    }
+                }
+            }));
+        }
+
+        for handle in handles {
+            handle.join().expect("worker thread panicked");
+        }
+
+        // After contention ends, a fresh save must be cleanly visible.
+        assert_eq!(save_api_key_in(store.as_ref(), "sk-final"), Ok(()));
+        assert_eq!(load_api_key_from(store.as_ref()), Ok(Some("sk-final".to_string())));
+    }
+
+    /// A poisoned cache mutex must recover cleanly instead of panicking subsequent callers.
+    #[test]
+    fn poisoned_cache_mutex_recovers_without_panicking() {
+        let store = std::sync::Arc::new(CachingSecretStore::new(ConcurrentFakeStore::holding("sk-safe")));
+        let poisoned = std::sync::Arc::clone(&store);
+        let _ = std::thread::spawn(move || {
+            let _guard = poisoned.cache.lock().unwrap();
+            panic!("simulated crash while holding cache lock");
+        })
+        .join();
+
+        assert_eq!(load_api_key_from(store.as_ref()), Ok(Some("sk-safe".to_string())));
     }
 
     // --- Default bundled key fallback ---
