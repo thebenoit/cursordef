@@ -47,30 +47,34 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
-      # A stable signing identity keeps macOS privacy grants (Accessibility) across updates;
-      # codesign only accepts the self-signed certificate once it is trusted for code signing.
-      - name: Import and trust the self-signed signing certificate (macOS)
+      # Developer ID signing keeps macOS privacy grants (Accessibility) across updates.
+      # Tauri treats a set-but-empty APPLE_CERTIFICATE as a certificate to import, so the
+      # variables are exported only when the secrets exist; otherwise the build stays ad-hoc.
+      - name: Enable Developer ID signing and notarization when configured (macOS)
         if: matrix.platform == 'macos-latest'
         env:
-          CODESIGN_P12_BASE64: ${{ secrets.CURSORDEF_CODESIGN_P12 }}
-          CODESIGN_P12_PASSWORD: ${{ secrets.CURSORDEF_CODESIGN_PASSWORD }}
-          CODESIGN_CERT_PEM: ${{ secrets.CURSORDEF_CODESIGN_CERT }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          KEYCHAIN="$RUNNER_TEMP/cursordef-signing.keychain-db"
-          KEYCHAIN_PASSWORD="$(uuidgen)"
-          echo "$CODESIGN_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/codesign.p12"
-          printf '%s\n' "$CODESIGN_CERT_PEM" > "$RUNNER_TEMP/codesign.crt"
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security import "$RUNNER_TEMP/codesign.p12" -k "$KEYCHAIN" -P "$CODESIGN_P12_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
-          sudo security authorizationdb write com.apple.trust-settings.admin allow
-          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/codesign.crt"
-          rm -f "$RUNNER_TEMP/codesign.p12"
-          security find-identity -v -p codesigning
-          security find-identity -v -p codesigning | grep -q "cursordef Self-Signed"
+          if [ -z "$APPLE_CERTIFICATE" ]; then
+            echo "::warning::APPLE_CERTIFICATE is not set: macOS build is ad-hoc signed (Accessibility must be re-granted after each update)."
+            exit 0
+          fi
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!name}" ]; then
+              echo "::error::$name is missing while APPLE_CERTIFICATE is set."
+              exit 1
+            fi
+            {
+              echo "$name<<CURSORDEF_EOF"
+              printf '%s\n' "${!name}"
+              echo "CURSORDEF_EOF"
+            } >> "$GITHUB_ENV"
+          done
 
       - name: Build and upload Tauri release bundles
         uses: tauri-apps/tauri-action@v0
@@ -78,7 +82,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CURSORDEF_DEFAULT_API_KEY: ${{ secrets.CURSORDEF_DEFAULT_API_KEY }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          APPLE_SIGNING_IDENTITY: ${{ matrix.platform == 'macos-latest' && 'cursordef Self-Signed' || '' }}
         with:
           tagName: v__VERSION__
           releaseName: 'cursordef v__VERSION__'

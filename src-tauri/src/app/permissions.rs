@@ -33,14 +33,14 @@ pub fn current_permission_status() -> PermissionStatus {
 
 /// macOS: Accessibility granted to this app (no prompt).
 #[cfg(target_os = "macos")]
-fn is_accessibility_granted() -> bool {
+pub fn is_accessibility_granted() -> bool {
     // SAFETY: plain query without arguments.
     unsafe { objc2_application_services::AXIsProcessTrusted() }
 }
 
 /// Other platforms: no Accessibility gate.
 #[cfg(not(target_os = "macos"))]
-fn is_accessibility_granted() -> bool {
+pub fn is_accessibility_granted() -> bool {
     true
 }
 

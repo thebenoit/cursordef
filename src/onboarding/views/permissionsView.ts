@@ -42,6 +42,7 @@ const ACCESSIBILITY_ROW: PermissionRowSpec = {
   kind: "accessibility",
   title: PRIVACY_PANE_NAMES.accessibility,
   description: "Permet de lire le mot sélectionné et la phrase autour, et de simuler la copie quand l'app ne l'expose pas.",
+  note: "Si cursordef est déjà coché dans les Réglages mais n'est pas détecté (souvent après une mise à jour), sélectionne-le, retire-le avec « − », puis rajoute-le.",
   isGranted: (status) => status.accessibility,
   request: requestAccessibilityPermission,
 };

@@ -1,10 +1,12 @@
 //! Which onboarding step to open at startup (decision 3A).
 //!
 //! - No API key: first launch, onboarding opens at "privacy" as before.
+//! - macOS, key stored, Accessibility missing (e.g. lost after an ad-hoc signed update):
+//!   onboarding opens at "permissions".
 //! - macOS, key stored, Screen Recording requested earlier (marker file) but still not
 //!   granted after a restart: onboarding reopens at "permissions".
 //! - Screen Recording now granted: the marker is deleted and nothing is shown.
-//! - Windows: never reopens (no Screen Recording gate); a stray marker is deleted.
+//! - Windows: never reopens (no Accessibility or Screen Recording gate); a stray marker is deleted.
 //!
 //! "Plus tard" on the permissions step deletes the marker (`forget_screen_recording_request`):
 //! the user explicitly postponed, so we don't nag again on every launch. They can still
@@ -16,6 +18,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, Runtime};
 
 use crate::app::onboarding_window::show_onboarding_window_or_log;
+use crate::app::permissions::is_accessibility_granted;
 use crate::app::screen_recording_marker::{
     forget_screen_recording_request_or_log, is_screen_recording_request_remembered,
 };
@@ -36,6 +39,8 @@ pub enum OnboardingStartStep {
 pub struct StartupOnboardingFacts {
     pub is_macos: bool,
     pub has_api_key: bool,
+    /// Accessibility granted to this exact build (lost after an ad-hoc signed update).
+    pub accessibility_granted: bool,
     /// The Screen Recording marker file exists.
     pub screen_recording_requested: bool,
     pub screen_recording_granted: bool,
@@ -63,11 +68,20 @@ fn startup_onboarding_step(facts: StartupOnboardingFacts) -> Option<OnboardingSt
     if !facts.has_api_key {
         return Some(OnboardingStartStep::Privacy);
     }
+    // macOS without Accessibility: global shortcut won't work, so open at permissions.
+    if is_accessibility_missing(facts) {
+        return Some(OnboardingStartStep::Permissions);
+    }
     // Key stored but Screen Recording still pending after a restart: resume there.
     if is_screen_recording_still_pending(facts) {
         return Some(OnboardingStartStep::Permissions);
     }
     None
+}
+
+/// macOS only: Accessibility permission is not granted to this build.
+fn is_accessibility_missing(facts: StartupOnboardingFacts) -> bool {
+    facts.is_macos && !facts.accessibility_granted
 }
 
 /// macOS only: requested earlier and still not granted.
@@ -119,6 +133,7 @@ fn read_startup_onboarding_facts<R: Runtime>(app: &AppHandle<R>) -> StartupOnboa
     StartupOnboardingFacts {
         is_macos: cfg!(target_os = "macos"),
         has_api_key: has_api_key(),
+        accessibility_granted: is_accessibility_granted(),
         screen_recording_requested: is_screen_recording_request_remembered(app),
         screen_recording_granted: has_screen_recording_permission(),
     }
@@ -145,11 +160,12 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// macOS user with a key, nothing requested, nothing granted.
+    /// macOS user with a key and Accessibility, Screen Recording neither requested nor granted.
     fn macos_with_key() -> StartupOnboardingFacts {
         StartupOnboardingFacts {
             is_macos: true,
             has_api_key: true,
+            accessibility_granted: true,
             screen_recording_requested: false,
             screen_recording_granted: false,
         }
@@ -286,6 +302,56 @@ mod tests {
             plan_startup_onboarding(facts),
             plan(Some(OnboardingStartStep::Privacy), true)
         );
+    }
+
+    // --- Accessibility lost (e.g. after an ad-hoc signed update) ---
+
+    #[test]
+    fn macos_with_key_but_accessibility_missing_opens_at_permissions() {
+        let facts = StartupOnboardingFacts {
+            accessibility_granted: false,
+            ..macos_with_key()
+        };
+        assert_eq!(
+            plan_startup_onboarding(facts),
+            plan(Some(OnboardingStartStep::Permissions), false)
+        );
+    }
+
+    #[test]
+    fn macos_accessibility_missing_with_screen_recording_granted_opens_at_permissions_and_deletes_marker() {
+        let facts = StartupOnboardingFacts {
+            accessibility_granted: false,
+            screen_recording_requested: true,
+            screen_recording_granted: true,
+            ..macos_with_key()
+        };
+        assert_eq!(
+            plan_startup_onboarding(facts),
+            plan(Some(OnboardingStartStep::Permissions), true)
+        );
+    }
+
+    #[test]
+    fn macos_without_key_and_accessibility_missing_opens_the_full_flow() {
+        let facts = StartupOnboardingFacts {
+            has_api_key: false,
+            accessibility_granted: false,
+            ..macos_with_key()
+        };
+        assert_eq!(
+            plan_startup_onboarding(facts),
+            plan(Some(OnboardingStartStep::Privacy), false)
+        );
+    }
+
+    #[test]
+    fn windows_ignores_the_accessibility_flag() {
+        let facts = StartupOnboardingFacts {
+            accessibility_granted: false,
+            ..windows_with_key()
+        };
+        assert_eq!(plan_startup_onboarding(facts), plan(None, false));
     }
 
     #[test]
