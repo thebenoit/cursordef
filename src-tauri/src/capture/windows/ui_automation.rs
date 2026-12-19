@@ -111,7 +111,8 @@ fn first_selection_range(element: &IUIAutomationElement) -> Option<IUIAutomation
 fn range_text(range: &IUIAutomationTextRange, max_length: i32) -> Option<String> {
     // SAFETY: valid range.
     let text = unsafe { range.GetText(max_length) }.ok()?;
-    Some(text.display().to_string())
+    // `BSTR` derefs to its UTF-16 units; lossy decoding keeps a malformed string usable.
+    Some(String::from_utf16_lossy(&text))
 }
 
 /// Sentence containing the selection: offsets are measured inside the enclosing paragraph
