@@ -30,6 +30,8 @@ use fallback as platform;
 
 use std::sync::Arc;
 
+use tauri::utils::config::WindowEffectsConfig;
+use tauri::window::{Effect, EffectState, EffectsBuilder};
 use tauri::{AppHandle, Manager, Monitor, Runtime, WebviewWindow};
 
 use crate::domain::ScreenRect;
@@ -49,16 +51,44 @@ pub use placement::compute_bubble_origin;
 /// Label of the bubble window declared in tauri.conf.json.
 pub const BUBBLE_WINDOW_LABEL: &str = "bubble";
 
-/// Turns the "bubble" window into a surface that never steals focus.
+/// Corner radius of the native blur, kept equal to the `.bubble` card radius in `styles.css`.
+const BUBBLE_GLASS_CORNER_RADIUS: f64 = 14.0;
+
+/// Turns the "bubble" window into a surface that never steals focus, then adds the frosted glass.
 ///
 /// macOS: converts it to a non-activating `NSPanel` (requires `tauri_nspanel::init()` on the builder).
 /// Windows: adds `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST`. Safe to call twice.
 pub fn prepare_bubble_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), BubbleWindowError> {
     let window = find_bubble_window(app)?;
+    let window_for_main_thread = window.clone();
     let app_for_main_thread = app.clone();
     run_on_main_thread_and_wait(app, move || {
-        platform::make_window_non_activating(&app_for_main_thread, &window)
-    })?
+        platform::make_window_non_activating(&app_for_main_thread, &window_for_main_thread)
+    })??;
+    // Applied after the panel conversion; the blur is cosmetic, so a failure is only logged.
+    apply_frosted_glass_effect_or_log(&window);
+    Ok(())
+}
+
+/// Adds Tauri's built-in native blur behind the transparent webview (macOS `Popover` material,
+/// Windows `Acrylic`; ignored elsewhere). The CSS card stays readable if the effect is missing.
+fn apply_frosted_glass_effect_or_log<R: Runtime>(window: &WebviewWindow<R>) {
+    if let Err(error) = window.set_effects(frosted_glass_effects()) {
+        crate::app::log::log_warning(&format!("effet de verre dépoli impossible : {error}"));
+    }
+}
+
+/// Effects config: Tauri picks the first effect supported by the current platform.
+fn frosted_glass_effects() -> WindowEffectsConfig {
+    EffectsBuilder::new()
+        // macOS: `Popover` follows the light/dark appearance like the CSS tokens.
+        .effect(Effect::Popover)
+        // Windows 10/11: acrylic is the translucent frosted material.
+        .effect(Effect::Acrylic)
+        // The panel never activates the app, so "follow window state" would look inactive.
+        .state(EffectState::Active)
+        .radius(BUBBLE_GLASS_CORNER_RADIUS)
+        .build()
 }
 
 /// Shows the bubble without focus next to `anchor` (logical pixels), or next to the mouse
@@ -197,5 +227,35 @@ fn read_bubble_logical_size<R: Runtime>(window: &WebviewWindow<R>) -> BubbleSize
             logical_bubble_size(f64::from(size.width), f64::from(size.height), scale_factor)
         }
         _ => monitors::DEFAULT_BUBBLE_SIZE,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Each platform gets its frosted material: Popover on macOS, Acrylic on Windows.
+    #[test]
+    fn frosted_glass_effects_lists_macos_then_windows_material() {
+        let effects = frosted_glass_effects();
+        assert_eq!(effects.effects, vec![Effect::Popover, Effect::Acrylic]);
+    }
+
+    // A non-activating panel must not show the greyed "inactive window" material.
+    #[test]
+    fn frosted_glass_effects_stays_active_when_app_is_inactive() {
+        assert_eq!(frosted_glass_effects().state, Some(EffectState::Active));
+    }
+
+    // Native blur corners must match the CSS card radius (14px) to avoid blurred corners.
+    #[test]
+    fn frosted_glass_effects_uses_card_corner_radius() {
+        assert_eq!(frosted_glass_effects().radius, Some(14.0));
+    }
+
+    // No tint: the translucent CSS tokens handle the light/dark color.
+    #[test]
+    fn frosted_glass_effects_has_no_tint_color() {
+        assert_eq!(frosted_glass_effects().color, None);
     }
 }

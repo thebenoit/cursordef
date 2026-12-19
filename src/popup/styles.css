@@ -1,33 +1,60 @@
 /* Bubble styles: one card filling the transparent 380x180 window, light/dark themes. */
 
-/* Theme tokens (light by default). */
+/* Theme tokens (light by default). Translucent surfaces let the native blur show through. */
 :root {
-  --bubble-bg: #ffffff;
+  --bubble-bg: rgba(255, 255, 255, 0.72);
   --bubble-fg: #1c1c1e;
-  --bubble-muted: #6e6e73;
-  --bubble-border: rgba(0, 0, 0, 0.12);
+  --bubble-muted: #5c5c61;
+  --bubble-border: rgba(255, 255, 255, 0.55);
+  /* The card fills the window: the drop shadow is the native one, CSS adds an inner glass edge. */
+  --bubble-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6), inset 0 0 12px rgba(0, 0, 0, 0.04);
+  --bubble-blur: blur(24px) saturate(180%);
+  --bubble-radius: 14px;
   --bubble-badge-bg: #fff4d6;
   --bubble-badge-fg: #7a5500;
   --bubble-error: #b3261e;
-  --bubble-button-bg: #f2f2f7;
-  --bubble-button-hover: #e5e5ea;
-  --bubble-pressed: #d6e4ff;
+  --bubble-button-bg: rgba(255, 255, 255, 0.55);
+  --bubble-button-border: rgba(0, 0, 0, 0.1);
+  --bubble-button-hover: rgba(255, 255, 255, 0.85);
+  --bubble-pressed: rgba(10, 132, 255, 0.22);
   color-scheme: light dark;
 }
 
 /* Dark theme follows the OS setting. */
 @media (prefers-color-scheme: dark) {
   :root {
-    --bubble-bg: #1f1f22;
+    --bubble-bg: rgba(30, 30, 34, 0.68);
     --bubble-fg: #f2f2f7;
-    --bubble-muted: #a1a1a6;
-    --bubble-border: rgba(255, 255, 255, 0.14);
+    --bubble-muted: #b0b0b5;
+    --bubble-border: rgba(255, 255, 255, 0.16);
+    --bubble-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), inset 0 0 12px rgba(0, 0, 0, 0.25);
     --bubble-badge-bg: #4a3a12;
     --bubble-badge-fg: #ffd98a;
     --bubble-error: #ff8a80;
+    --bubble-button-bg: rgba(255, 255, 255, 0.08);
+    --bubble-button-border: rgba(255, 255, 255, 0.14);
+    --bubble-button-hover: rgba(255, 255, 255, 0.16);
+    --bubble-pressed: rgba(10, 132, 255, 0.35);
+  }
+}
+
+/* Reduced transparency (OS accessibility setting): near-opaque surfaces, light theme. */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --bubble-bg: rgba(255, 255, 255, 0.97);
+    --bubble-border: rgba(0, 0, 0, 0.12);
+    --bubble-button-bg: #f2f2f7;
+    --bubble-button-hover: #e5e5ea;
+  }
+}
+
+/* Reduced transparency, dark theme. */
+@media (prefers-reduced-transparency: reduce) and (prefers-color-scheme: dark) {
+  :root {
+    --bubble-bg: rgba(31, 31, 34, 0.97);
+    --bubble-border: rgba(255, 255, 255, 0.14);
     --bubble-button-bg: #2c2c30;
     --bubble-button-hover: #3a3a3f;
-    --bubble-pressed: #22365c;
   }
 }
 
@@ -44,7 +71,8 @@ body {
   user-select: none;
 }
 
-/* Card: fills the window, never wider than 380px, body scrolls when the text is long. */
+/* Card: fills the window, never wider than 380px, body scrolls when the text is long.
+   Frosted glass: translucent fill + blur of what is behind (complements the native effect). */
 .bubble {
   box-sizing: border-box;
   display: flex;
@@ -55,8 +83,11 @@ body {
   height: 100%;
   padding: 10px 12px;
   background: var(--bubble-bg);
+  -webkit-backdrop-filter: var(--bubble-blur);
+  backdrop-filter: var(--bubble-blur);
   border: 1px solid var(--bubble-border);
-  border-radius: 10px;
+  border-radius: var(--bubble-radius);
+  box-shadow: var(--bubble-shadow);
 }
 
 /* The `hidden` attribute must win over `display: flex`. */
@@ -168,10 +199,10 @@ body {
   justify-content: flex-end;
 }
 
-/* Text and icon buttons. */
+/* Text and icon buttons: light glass surfaces on the card. */
 .bubble__button,
 .bubble__icon-button {
-  border: 1px solid var(--bubble-border);
+  border: 1px solid var(--bubble-button-border);
   border-radius: 6px;
   background: var(--bubble-button-bg);
   color: var(--bubble-fg);
