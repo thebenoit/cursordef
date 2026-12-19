@@ -1,13 +1,17 @@
 //! Tauri commands called by the bubble (`src/popup/commands.ts`) and onboarding
 //! (`src/onboarding/api.ts`). Names are fixed by the frontends; errors are French strings.
 
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Manager, Runtime, State};
 
 use crate::app::clipboard::copy_text_to_clipboard;
 use crate::app::lookup;
+use crate::app::onboarding_resume::{OnboardingResumeState, OnboardingStartStep};
 use crate::app::onboarding_window::show_onboarding_window;
 use crate::app::permissions::{self, PermissionStatus};
 use crate::app::privacy_settings::{self, parse_privacy_settings_kind};
+use crate::app::screen_recording_marker::{
+    forget_screen_recording_request_or_log, remember_screen_recording_request_or_log,
+};
 use crate::app::state::AppState;
 use crate::domain::Rating;
 use crate::secrets;
@@ -46,9 +50,32 @@ pub fn request_accessibility_permission() -> bool {
 }
 
 /// Shows the macOS Screen Recording prompt; returns whether it is granted now.
+/// Not granted yet: remembers the request so onboarding reopens after the restart macOS
+/// usually requires (Windows always reports granted, so it never writes the marker).
 #[tauri::command]
-pub fn request_screen_recording_permission() -> bool {
-    permissions::request_screen_recording_permission()
+pub fn request_screen_recording_permission<R: Runtime>(app: AppHandle<R>) -> bool {
+    let granted = permissions::request_screen_recording_permission();
+    if !granted {
+        remember_screen_recording_request_or_log(&app);
+    }
+    granted
+}
+
+/// Step the onboarding page opens at: "privacy", or "permissions" after a macOS restart.
+#[tauri::command]
+pub fn get_onboarding_start_step(state: State<'_, OnboardingResumeState>) -> OnboardingStartStep {
+    state.start_step()
+}
+
+/// "Plus tard" on the permissions step: stop reopening onboarding at the next launches.
+#[tauri::command]
+pub fn forget_screen_recording_request<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, OnboardingResumeState>,
+) {
+    // A page reload must not jump back to the step the user just postponed.
+    state.set_start_step(OnboardingStartStep::Privacy);
+    forget_screen_recording_request_or_log(&app);
 }
 
 /// Opens the privacy pane for `kind` ("accessibility" or "screen_recording").

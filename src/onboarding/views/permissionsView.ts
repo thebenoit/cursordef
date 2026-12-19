@@ -1,6 +1,7 @@
 // Step 3 (macOS only): Accessibility and, since Vision OCR runs (decision 7A), Screen Recording.
 
 import {
+  forgetScreenRecordingRequest,
   getPermissionStatus,
   openPrivacySettings,
   requestAccessibilityPermission,
@@ -121,10 +122,20 @@ function buildPermissionsLayout(context: StepContext, elements: PermissionElemen
   const intro = element("p", {
     text: "macOS demande ton accord pour que cursordef lise ta sélection dans tes autres apps. Tu peux aussi le faire plus tard depuis les Réglages Système.",
   });
-  const later = button("Plus tard", context.goNext, "link");
+  const later = button("Plus tard", () => postponePermissions(context), "link");
   const footer = stepFooter(context, [later, elements.continueButton]);
   const recheckRow = element("div", { className: "recheck" }, [elements.recheckButton]);
   return element("section", { className: "step" }, [intro, ...elements.rows.map((row) => row.root), recheckRow, elements.feedback, footer]);
+}
+
+/**
+ * "Plus tard": the user chose to postpone, so onboarding stops reopening here after restarts.
+ * They can still come back via the tray ("Configurer…").
+ */
+function postponePermissions(context: StepContext): void {
+  // Best effort: a failure only means onboarding reopens here once more at next launch.
+  void forgetScreenRecordingRequest().catch(() => undefined);
+  context.goNext();
 }
 
 /** Creates one row with title, badge, description, optional note, actions and feedback. */

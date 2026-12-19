@@ -13,6 +13,7 @@ pub mod triggers;
 pub mod usage_log;
 
 use app::commands;
+use app::onboarding_resume::OnboardingResumeState;
 use app::onboarding_window::{hide_onboarding_instead_of_closing, show_onboarding_window_or_log};
 use app::setup::initialize_app;
 
@@ -25,12 +26,16 @@ pub fn run() {
     }));
     with_platform_plugins(builder)
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        // Managed before `setup`: the onboarding page may ask for its start step right away.
+        .manage(OnboardingResumeState::default())
         .invoke_handler(tauri::generate_handler![
             commands::save_api_key,
             commands::has_api_key,
             commands::get_permission_status,
             commands::request_accessibility_permission,
             commands::request_screen_recording_permission,
+            commands::get_onboarding_start_step,
+            commands::forget_screen_recording_request,
             commands::open_privacy_settings,
             commands::get_shortcut_label,
             commands::rate_definition,

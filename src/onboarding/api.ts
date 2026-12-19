@@ -3,7 +3,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { parsePermissionStatus } from "./permissions";
-import type { PermissionStatus, PrivacySettingsKind } from "./types";
+import { parseOnboardingStartStep } from "./steps";
+import type { OnboardingStartStep, PermissionStatus, PrivacySettingsKind } from "./types";
 
 /** Stores the key in the OS keychain; rejects with a French message. */
 export function saveApiKey(key: string): Promise<void> {
@@ -35,6 +36,16 @@ export async function requestAccessibilityPermission(): Promise<boolean> {
  */
 export async function requestScreenRecordingPermission(): Promise<boolean> {
   return expectBooleanReply(await invoke<unknown>("request_screen_recording_permission"));
+}
+
+/** Step to open at: "permissions" after a macOS restart with Screen Recording pending. */
+export async function getOnboardingStartStep(): Promise<OnboardingStartStep> {
+  return parseOnboardingStartStep(await invoke<unknown>("get_onboarding_start_step"));
+}
+
+/** "Plus tard": stop reopening onboarding at the permissions step on later launches. */
+export function forgetScreenRecordingRequest(): Promise<void> {
+  return invoke<void>("forget_screen_recording_request");
 }
 
 /** Rejects with a French message when a permission command does not return a boolean. */

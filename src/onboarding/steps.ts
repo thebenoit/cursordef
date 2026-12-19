@@ -1,6 +1,6 @@
 // Pure step flow of the onboarding: which screens exist and how to move between them.
 
-import type { Platform, StepId } from "./types";
+import type { OnboardingStartStep, Platform, StepId } from "./types";
 
 /** French title shown above each step. */
 export const STEP_TITLES: Readonly<Record<StepId, string>> = {
@@ -50,6 +50,35 @@ export function stepProgress(sequence: readonly StepId[], current: StepId): Step
     return null;
   }
   return { position: index + 1, total: sequence.length };
+}
+
+/** Reads the `get_onboarding_start_step` reply; anything unexpected means "privacy". */
+export function parseOnboardingStartStep(reply: unknown): OnboardingStartStep {
+  // Only an exact "permissions" resumes; a malformed reply falls back to the normal start.
+  return reply === "permissions" ? "permissions" : "privacy";
+}
+
+/** First step to show: `requested` when the sequence has it, otherwise the sequence start. */
+export function resolveStartStep(sequence: readonly StepId[], requested: OnboardingStartStep): StepId {
+  // Windows has no "permissions" step: fall back to the first one.
+  return sequence.includes(requested) ? requested : sequence[0];
+}
+
+/**
+ * True when a reopened window must jump to the permissions step: Rust asks for it,
+ * the sequence has it, it was not applied yet this session, and it is not already shown.
+ */
+export function shouldResumeAtPermissions(
+  sequence: readonly StepId[],
+  requested: OnboardingStartStep,
+  alreadyResumed: boolean,
+  currentStep: StepId | null,
+): boolean {
+  // One jump per session: after it, the user navigates freely.
+  if (alreadyResumed || requested !== "permissions") {
+    return false;
+  }
+  return sequence.includes("permissions") && currentStep !== "permissions";
 }
 
 /** "Étape 2 sur 4", or an empty string for an unknown step. */

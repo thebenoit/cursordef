@@ -5,11 +5,11 @@ use tauri::{App, AppHandle, Manager, Runtime};
 use crate::app::clock::unix_now_ms;
 use crate::app::log::log_warning;
 use crate::app::lookup::on_lookup_shortcut;
+use crate::app::onboarding_resume::open_onboarding_at_startup_if_needed;
 use crate::app::onboarding_window::show_onboarding_window_or_log;
 use crate::app::state::AppState;
 use crate::app::tray_actions::tray_actions;
 use crate::bubble_window::prepare_bubble_window;
-use crate::secrets::has_api_key;
 use crate::tray::build_tray;
 use crate::triggers::hotkey::{DEFAULT_LOOKUP_SHORTCUT, register_lookup_shortcut};
 use crate::triggers::shortcut_error::ShortcutError;
@@ -25,7 +25,7 @@ pub fn initialize_app<R: Runtime>(app: &mut App<R>) -> Result<(), Box<dyn std::e
     app.manage(AppState::new(usage_log));
     build_tray_or_log(&handle);
     register_shortcut_or_warn(&handle);
-    show_onboarding_on_first_launch(&handle);
+    open_onboarding_at_startup_if_needed(&handle);
     Ok(())
 }
 
@@ -73,14 +73,4 @@ fn register_shortcut_or_warn<R: Runtime>(app: &AppHandle<R>) {
     if matches!(error, ShortcutError::AlreadyTaken { .. }) {
         show_onboarding_window_or_log(app);
     }
-}
-
-/// First launch = no API key yet: open onboarding (keychain read kept off the main thread).
-fn show_onboarding_on_first_launch<R: Runtime>(app: &AppHandle<R>) {
-    let app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        if !has_api_key() {
-            show_onboarding_window_or_log(&app);
-        }
-    });
 }

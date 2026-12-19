@@ -1,10 +1,19 @@
 // Lane D — onboarding UI: privacy disclosure, API key entry, macOS permissions, shortcut.
 
-import { getPermissionStatus } from "./api";
+import { getOnboardingStartStep, getPermissionStatus } from "./api";
 import { element } from "./dom";
 import { detectPlatformFromUserAgent, permissionRequirementsFor } from "./permissions";
-import { buildStepSequence, formatStepProgress, nextStepId, previousStepId, STEP_TITLES, stepProgress } from "./steps";
-import type { Platform, StepId } from "./types";
+import {
+  buildStepSequence,
+  formatStepProgress,
+  nextStepId,
+  previousStepId,
+  resolveStartStep,
+  shouldResumeAtPermissions,
+  STEP_TITLES,
+  stepProgress,
+} from "./steps";
+import type { OnboardingStartStep, Platform, StepId } from "./types";
 import { renderApiKeyStep } from "./views/apiKeyView";
 import { renderDoneStep } from "./views/doneView";
 import { renderPermissionsStep } from "./views/permissionsView";
@@ -17,6 +26,18 @@ interface OnboardingController {
   platform: Platform;
   sequence: StepId[];
   current: StepView | null;
+  currentStepId: StepId | null;
+  /** True once the page has opened (or jumped to) "permissions" on Rust's request. */
+  resumedAtPermissions: boolean;
+}
+
+/** Asks Rust where to start; a failed command means the normal start. */
+async function fetchOnboardingStartStep(): Promise<OnboardingStartStep> {
+  try {
+    return await getOnboardingStartStep();
+  } catch {
+    return "privacy";
+  }
 }
 
 /** Asks Rust for the platform; falls back to the user agent if the command fails. */
@@ -67,20 +88,61 @@ function showStep(controller: OnboardingController, stepId: StepId): void {
   controller.current?.dispose?.();
   const view = renderStepView(stepId, createStepContext(controller, stepId));
   controller.current = view;
+  controller.currentStepId = stepId;
   controller.root.replaceChildren(renderStepHeader(controller, stepId), view.root);
   // Move keyboard focus to the new step for screen readers and keyboard users.
   view.root.querySelector<HTMLElement>("input, button")?.focus();
 }
 
-/** Entry point: resolves the platform, then shows the first step. */
+/**
+ * Window reopened by Rust after a macOS restart: jump once to "permissions".
+ * The startup decision may land after the page loaded, hence this re-check on focus.
+ */
+async function resumeAtPermissionsIfRequested(controller: OnboardingController): Promise<void> {
+  // Already resumed this session: skip the round-trip.
+  if (controller.resumedAtPermissions) {
+    return;
+  }
+  const requested = await fetchOnboardingStartStep();
+  // Re-check after the await: focus and visibility events can overlap.
+  if (!shouldResumeAtPermissions(controller.sequence, requested, controller.resumedAtPermissions, controller.currentStepId)) {
+    return;
+  }
+  controller.resumedAtPermissions = true;
+  showStep(controller, "permissions");
+}
+
+/** Re-asks Rust for the start step whenever the window is focused or becomes visible. */
+function watchForPermissionsResume(controller: OnboardingController): void {
+  const recheck = () => void resumeAtPermissionsIfRequested(controller);
+  window.addEventListener("focus", recheck);
+  // Only a page that became visible needs a check, not one being hidden.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      recheck();
+    }
+  });
+}
+
+/** Builds the controller for this platform, before any step is shown. */
+function createController(root: HTMLElement, platform: Platform): OnboardingController {
+  const sequence = buildStepSequence(platform);
+  return { root, platform, sequence, current: null, currentStepId: null, resumedAtPermissions: false };
+}
+
+/** Entry point: resolves the platform and start step, shows it, then watches for a resume. */
 async function startOnboarding(): Promise<void> {
   const root = document.querySelector<HTMLElement>("#app");
   if (root === null) {
     return;
   }
-  const platform = await resolvePlatform();
-  const controller: OnboardingController = { root, platform, sequence: buildStepSequence(platform), current: null };
-  showStep(controller, controller.sequence[0]);
+  const [platform, requested] = await Promise.all([resolvePlatform(), fetchOnboardingStartStep()]);
+  const controller = createController(root, platform);
+  const startStep = resolveStartStep(controller.sequence, requested);
+  // Opening straight at "permissions" counts as the one resume of this session.
+  controller.resumedAtPermissions = startStep === "permissions";
+  showStep(controller, startStep);
+  watchForPermissionsResume(controller);
 }
 
 void startOnboarding();
