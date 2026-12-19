@@ -31,7 +31,7 @@ export interface BubbleState {
 
 export type BubbleAction =
   | { type: "show"; payload: BubbleShowPayload }
-  | { type: "definition"; event: DefinitionEvent }
+  | { type: "definition"; lookupId: number; event: DefinitionEvent }
   | { type: "hide" }
   | { type: "retry_requested" }
   | { type: "retry_failed" }
@@ -57,7 +57,7 @@ export function reduceBubbleState(state: BubbleState, action: BubbleAction): Bub
     case "show":
       return applyShow(action.payload);
     case "definition":
-      return applyDefinitionEvent(state, action.event);
+      return isForCurrentLookup(state, action.lookupId) ? applyDefinitionEvent(state, action.event) : state;
     case "hide":
       return INITIAL_BUBBLE_STATE;
     case "retry_requested":
@@ -89,6 +89,11 @@ function applyShow(payload: BubbleShowPayload): BubbleState {
   return presentation.visibility === "hide"
     ? { ...fresh, phase: "hidden", captureFailed: true }
     : { ...fresh, phase: "error", error: presentation, captureFailed: true };
+}
+
+/** True when an event belongs to the lookup on screen (events of a replaced lookup are dropped). */
+export function isForCurrentLookup(state: BubbleState, lookupId: number): boolean {
+  return state.lookupId !== null && state.lookupId === lookupId;
 }
 
 /** True while a definition is expected (stale events from a cancelled lookup are ignored). */

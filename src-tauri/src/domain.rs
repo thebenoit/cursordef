@@ -18,7 +18,7 @@ pub const AI_CONNECT_TIMEOUT_SECS: u64 = 5;
 
 /// Rust -> bubble: a new lookup started (payload: `BubbleShowPayload`).
 pub const EVENT_BUBBLE_SHOW: &str = "bubble://show";
-/// Rust -> bubble: one streamed piece of the definition (payload: `DefinitionEvent`).
+/// Rust -> bubble: one streamed piece of the definition (payload: `DefinitionEventPayload`).
 pub const EVENT_DEFINITION: &str = "definition://event";
 /// Rust -> bubble: close the bubble (no payload).
 pub const EVENT_BUBBLE_HIDE: &str = "bubble://hide";
@@ -129,6 +129,15 @@ pub enum DefinitionEvent {
     Failed(AiError),
 }
 
+/// Payload of `EVENT_DEFINITION`: the event tagged with the lookup it belongs to, so the
+/// bubble can drop stale events. "Réessayer" keeps the same `lookup_id`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DefinitionEventPayload {
+    /// Same id as the `BubbleShowPayload` of this lookup.
+    pub lookup_id: u64,
+    pub event: DefinitionEvent,
+}
+
 // --- Bubble ---
 
 /// Payload of `EVENT_BUBBLE_SHOW`.
@@ -167,4 +176,56 @@ pub struct UsageEvent {
     pub rating: Rating,
     /// How long the bubble stayed open.
     pub open_duration_ms: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn definition_payload_serializes_with_snake_case_lookup_id_and_nested_event() {
+        let payload = DefinitionEventPayload {
+            lookup_id: 7,
+            event: DefinitionEvent::Chunk("Bonjour".into()),
+        };
+        let expected = json!({"lookup_id": 7, "event": {"kind": "chunk", "data": "Bonjour"}});
+        assert_eq!(serde_json::to_value(&payload).unwrap(), expected);
+    }
+
+    #[test]
+    fn definition_payload_serializes_done_without_data() {
+        let payload = DefinitionEventPayload {
+            lookup_id: 1,
+            event: DefinitionEvent::Done,
+        };
+        let expected = json!({"lookup_id": 1, "event": {"kind": "done"}});
+        assert_eq!(serde_json::to_value(&payload).unwrap(), expected);
+    }
+
+    #[test]
+    fn definition_payload_serializes_failures_as_unit_variant_names() {
+        let payload = DefinitionEventPayload {
+            lookup_id: 2,
+            event: DefinitionEvent::Failed(AiError::RateLimited),
+        };
+        let expected = json!({"lookup_id": 2, "event": {"kind": "failed", "data": "RateLimited"}});
+        assert_eq!(serde_json::to_value(&payload).unwrap(), expected);
+    }
+
+    #[test]
+    fn rating_deserializes_from_the_strings_the_bubble_sends() {
+        assert_eq!(
+            serde_json::from_value::<Rating>(json!("up")).unwrap(),
+            Rating::Up
+        );
+        assert_eq!(
+            serde_json::from_value::<Rating>(json!("down")).unwrap(),
+            Rating::Down
+        );
+        assert_eq!(
+            serde_json::from_value::<Rating>(json!("none")).unwrap(),
+            Rating::None
+        );
+    }
 }

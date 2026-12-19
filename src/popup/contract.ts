@@ -3,7 +3,7 @@
 
 /** Rust -> bubble: a new lookup started (payload: BubbleShowPayload). */
 export const EVENT_BUBBLE_SHOW = "bubble://show";
-/** Rust -> bubble: one streamed step of the definition (payload: DefinitionEvent). */
+/** Rust -> bubble: one streamed step of the definition (payload: DefinitionEventPayload). */
 export const EVENT_DEFINITION = "definition://event";
 /** Rust -> bubble: close the bubble (no payload). */
 export const EVENT_BUBBLE_HIDE = "bubble://hide";
@@ -44,11 +44,17 @@ export interface BubbleShowPayload {
   capture_error: CaptureErrorCode | null;
 }
 
-/** Payload of EVENT_DEFINITION (`#[serde(tag = "kind", content = "data")]`). */
+/** One streamed step (`#[serde(tag = "kind", content = "data")]`). */
 export type DefinitionEvent =
   | { kind: "chunk"; data: string }
   | { kind: "done" }
   | { kind: "failed"; data: AiErrorCode };
+
+/** Payload of EVENT_DEFINITION: the step tagged with its lookup ("Réessayer" keeps the id). */
+export interface DefinitionEventPayload {
+  lookup_id: number;
+  event: DefinitionEvent;
+}
 
 /** Rating sent to `rate_definition`. */
 export type Rating = "up" | "down" | "none";
@@ -81,12 +87,16 @@ export function parseAiError(raw: unknown): AiErrorCode {
   return "Unknown";
 }
 
+/** lookup_id is a u64 in Rust: it must be a non-negative integer here. */
+function isLookupId(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
 /** Validates the show payload; returns null when a required field is missing or mistyped. */
 export function parseBubbleShowPayload(raw: unknown): BubbleShowPayload | null {
   if (!isRecord(raw)) return null;
   const { lookup_id, term, has_context, capture_error } = raw;
-  // lookup_id is a u64 in Rust: it must be a non-negative integer here.
-  if (typeof lookup_id !== "number" || !Number.isInteger(lookup_id) || lookup_id < 0) return null;
+  if (!isLookupId(lookup_id)) return null;
   if (typeof term !== "string" || typeof has_context !== "boolean") return null;
   return {
     lookup_id,
@@ -109,4 +119,11 @@ export function parseDefinitionEvent(raw: unknown): DefinitionEvent | null {
     default:
       return null;
   }
+}
+
+/** Validates a tagged definition event; returns null when the id or the event is invalid. */
+export function parseDefinitionEventPayload(raw: unknown): DefinitionEventPayload | null {
+  if (!isRecord(raw) || !isLookupId(raw.lookup_id)) return null;
+  const event = parseDefinitionEvent(raw.event);
+  return event === null ? null : { lookup_id: raw.lookup_id, event };
 }

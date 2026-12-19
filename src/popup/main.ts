@@ -18,7 +18,7 @@ import {
   EVENT_BUBBLE_SHOW,
   EVENT_DEFINITION,
   parseBubbleShowPayload,
-  parseDefinitionEvent,
+  parseDefinitionEventPayload,
 } from "./contract";
 import type { BubbleActionId } from "./errorPresentation";
 import { ERROR_ACTION_ATTRIBUTE, queryBubbleElements, renderBubble, type BubbleElements } from "./view";
@@ -58,14 +58,14 @@ function handleShowEvent(raw: unknown): void {
   if (next.phase === "hidden") closeBubbleWindow();
 }
 
-/** Streamed definition step (chunk, done, failed). */
+/** Streamed definition step (chunk, done, failed); the reducer drops other lookups' steps. */
 function handleDefinitionEvent(raw: unknown): void {
-  const event = parseDefinitionEvent(raw);
-  if (event === null) {
+  const payload = parseDefinitionEventPayload(raw);
+  if (payload === null) {
     console.warn("[bubble] ignored malformed definition://event payload:", raw);
     return;
   }
-  dispatch({ type: "definition", event });
+  dispatch({ type: "definition", lookupId: payload.lookup_id, event: payload.event });
 }
 
 /** Rust hid the window: drop the state so a stale answer never flashes on the next show. */
