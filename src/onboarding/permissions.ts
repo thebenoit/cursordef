@@ -47,12 +47,10 @@ export function missingPermissions(
   return missing;
 }
 
-/** True when nothing required is missing. */
-export function arePermissionsSatisfied(
-  status: PermissionStatus,
-  requirements: PermissionRequirements,
-): boolean {
-  return missingPermissions(status, requirements).length === 0;
+/** "Continuer" needs Accessibility only: Screen Recording is optional and can be granted later. */
+export function canContinuePermissionStep(status: PermissionStatus): boolean {
+  // Without Accessibility the shortcut cannot read the selection at all.
+  return status.accessibility;
 }
 
 /** French summary of what is still missing, most blocking permission first. */

@@ -4,7 +4,7 @@ import {
   ACCESSIBILITY_MISSING_MESSAGE,
   ALL_PERMISSIONS_GRANTED_MESSAGE,
   SCREEN_RECORDING_MISSING_MESSAGE,
-  arePermissionsSatisfied,
+  canContinuePermissionStep,
   describeMissingPermissions,
   detectPlatformFromUserAgent,
   isPermissionStepNeeded,
@@ -59,12 +59,23 @@ describe("missingPermissions", () => {
     expect(missingPermissions(macStatus(accessibility, screenRecording), WITHOUT_SCREEN_RECORDING)).toEqual(expected);
   });
 
-  // arePermissionsSatisfied agrees with missingPermissions.
-  it("is satisfied only when nothing is missing", () => {
-    expect(arePermissionsSatisfied(macStatus(true, true), WITH_SCREEN_RECORDING)).toBe(true);
-    expect(arePermissionsSatisfied(macStatus(true, false), WITH_SCREEN_RECORDING)).toBe(false);
-    expect(arePermissionsSatisfied(macStatus(true, false), WITHOUT_SCREEN_RECORDING)).toBe(true);
-    expect(arePermissionsSatisfied(macStatus(false, true), WITHOUT_SCREEN_RECORDING)).toBe(false);
+});
+
+describe("canContinuePermissionStep", () => {
+  // Accessibility alone is enough, whatever Screen Recording says.
+  it.each<[boolean, boolean]>([
+    [true, true],
+    [true, false],
+  ])("allows continuing with accessibility granted (screen recording=%s)", (accessibility, screenRecording) => {
+    expect(canContinuePermissionStep(macStatus(accessibility, screenRecording))).toBe(true);
+  });
+
+  // Without Accessibility the shortcut cannot work, so the user stays on the step.
+  it.each<[boolean, boolean]>([
+    [false, false],
+    [false, true],
+  ])("blocks continuing without accessibility (screen recording=%s)", (accessibility, screenRecording) => {
+    expect(canContinuePermissionStep(macStatus(accessibility, screenRecording))).toBe(false);
   });
 });
 

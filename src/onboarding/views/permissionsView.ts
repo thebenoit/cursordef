@@ -16,6 +16,7 @@ import {
   type PermissionFeedback,
 } from "../messages";
 import {
+  canContinuePermissionStep,
   describeMissingPermissions,
   missingPermissions,
   permissionStateLabel,
@@ -225,7 +226,7 @@ async function refreshPermissionStatus(
 function applyPermissionStatus(elements: PermissionElements, requirements: PermissionRequirements, status: PermissionStatus): void {
   elements.rows.forEach((row) => updateRowBadge(row, status));
   const missing = missingPermissions(status, requirements);
-  elements.continueButton.disabled = missing.length > 0;
+  elements.continueButton.disabled = !canContinuePermissionStep(status);
   showFeedback(elements.feedback, describeMissingPermissions(missing), missing.length === 0 ? "success" : "info");
 }
 
