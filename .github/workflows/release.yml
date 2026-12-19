@@ -61,9 +61,10 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           if [ -z "$APPLE_CERTIFICATE" ]; then
-            echo "::warning::APPLE_CERTIFICATE is not set: macOS build is ad-hoc signed (Accessibility must be re-granted after each update)."
+            echo "APPLE_CERTIFICATE is not set: falling back to the self-signed certificate."
             exit 0
           fi
+          echo "CURSORDEF_DEVELOPER_ID=1" >> "$GITHUB_ENV"
           for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
             if [ -z "${!name}" ]; then
               echo "::error::$name is missing while APPLE_CERTIFICATE is set."
@@ -75,6 +76,38 @@ jobs:
               echo "CURSORDEF_EOF"
             } >> "$GITHUB_ENV"
           done
+
+      # Without Developer ID, a stable self-signed certificate still gives every release the
+      # same designated requirement (certificate leaf hash), so macOS keeps Accessibility
+      # across updates. codesign refuses an untrusted self-signed identity by name but accepts
+      # it by SHA-1 hash, so no trust step (and no sudo) is needed.
+      - name: Import the self-signed signing certificate (macOS, no Developer ID)
+        if: matrix.platform == 'macos-latest' && env.CURSORDEF_DEVELOPER_ID != '1'
+        env:
+          CODESIGN_P12_BASE64: ${{ secrets.CURSORDEF_CODESIGN_P12 }}
+          CODESIGN_P12_PASSWORD: ${{ secrets.CURSORDEF_CODESIGN_PASSWORD }}
+          CODESIGN_IDENTITY: ${{ secrets.CURSORDEF_CODESIGN_IDENTITY }}
+        run: |
+          if [ -z "$CODESIGN_P12_BASE64" ] || [ -z "$CODESIGN_P12_PASSWORD" ] || [ -z "$CODESIGN_IDENTITY" ]; then
+            echo "::warning::No signing certificate configured: macOS build is ad-hoc signed (Accessibility must be re-granted after each update)."
+            exit 0
+          fi
+          KEYCHAIN="$RUNNER_TEMP/cursordef-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          # Decode the PKCS#12 bundle into the runner's temp folder only.
+          printf '%s' "$CODESIGN_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/codesign.p12"
+          # Throwaway keychain, unlocked for the whole build and searchable by codesign.
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/codesign.p12" -k "$KEYCHAIN" -P "$CODESIGN_P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/codesign.p12"
+          # Fail early if the imported identity is not the expected one.
+          security find-identity -p codesigning "$KEYCHAIN" | grep -q "$CODESIGN_IDENTITY"
+          # Tauri passes this to `codesign --sign`, overriding the ad-hoc "-" of tauri.conf.json.
+          echo "APPLE_SIGNING_IDENTITY=$CODESIGN_IDENTITY" >> "$GITHUB_ENV"
 
       - name: Build and upload Tauri release bundles
         uses: tauri-apps/tauri-action@v0

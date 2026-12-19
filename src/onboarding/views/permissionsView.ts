@@ -76,17 +76,27 @@ interface PermissionElements {
   feedback: HTMLParagraphElement;
 }
 
-/** Renders the rows, checks status now and again whenever the window regains focus. */
+/** Polling interval while the permissions step is open (picks up toggles in System Settings live). */
+const PERMISSION_POLL_MS = 1000;
+
+/** Renders the rows, checks status now, polls every second, and re-checks on focus. */
 export function renderPermissionsStep(context: StepContext, requirements: PermissionRequirements): StepView {
-  // `refresh` is only called after `elements` exists (on click, focus or the call below).
+  // `refresh` is only called after `elements` exists (on click, focus, poll or the call below).
   const refresh = createLatestOnlyRefresh((isLatest) => refreshPermissionStatus(elements, requirements, isLatest));
   const elements = createPermissionElements(context, requirements, refresh);
   bindRowActions(elements.rows, refresh);
   // Returning from System Settings focuses the window again: re-check automatically.
   window.addEventListener("focus", refresh);
+  const pollTimer = window.setInterval(refresh, PERMISSION_POLL_MS);
   refresh();
   const root = buildPermissionsLayout(context, elements);
-  return { root, dispose: () => window.removeEventListener("focus", refresh) };
+  return {
+    root,
+    dispose: () => {
+      window.removeEventListener("focus", refresh);
+      window.clearInterval(pollTimer);
+    },
+  };
 }
 
 /** Wraps a status check so only the most recent call may update the UI (focus + click can overlap). */
