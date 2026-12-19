@@ -39,3 +39,16 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# Lane C — bubble window: non-activating NSPanel + NSEvent global mouse monitor (macOS).
+[target.'cfg(target_os = "macos")'.dependencies]
+tauri-nspanel = "2.1.1"
+objc2 = "0.6.5"
+objc2-app-kit = "0.3.2"
+objc2-foundation = "0.3.2"
+block2 = "0.6.2"
+
+# Lane C — bubble window: WS_EX_NOACTIVATE styles + WH_MOUSE_LL hook (Windows).
+# Pinned to 0.62 to match Tauri's own `windows` version (WebviewWindow::hwnd() returns its HWND).
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader"] }
