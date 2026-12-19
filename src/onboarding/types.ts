@@ -14,7 +14,7 @@ export interface PermissionStatus {
 export type PrivacySettingsKind = "accessibility" | "screen_recording";
 
 /** Identifier of each onboarding screen. */
-export type StepId = "privacy" | "apiKey" | "permissions" | "done";
+export type StepId = "privacy" | "permissions" | "done";
 
 /** Reply of `get_onboarding_start_step`: "permissions" after a macOS restart, else "privacy". */
 export type OnboardingStartStep = Extract<StepId, "privacy" | "permissions">;

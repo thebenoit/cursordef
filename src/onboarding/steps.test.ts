@@ -12,8 +12,8 @@ import {
 } from "./steps";
 import type { OnboardingStartStep, StepId } from "./types";
 
-const MACOS_SEQUENCE: StepId[] = ["privacy", "apiKey", "permissions", "done"];
-const WINDOWS_SEQUENCE: StepId[] = ["privacy", "apiKey", "done"];
+const MACOS_SEQUENCE: StepId[] = ["privacy", "permissions", "done"];
+const WINDOWS_SEQUENCE: StepId[] = ["privacy", "done"];
 
 describe("buildStepSequence", () => {
   // macOS includes the permission step.
@@ -35,17 +35,16 @@ describe("buildStepSequence", () => {
 describe("nextStepId", () => {
   // Walks forward through the macOS sequence.
   it.each<[StepId, StepId | null]>([
-    ["privacy", "apiKey"],
-    ["apiKey", "permissions"],
+    ["privacy", "permissions"],
     ["permissions", "done"],
     ["done", null],
   ])("on macOS, after %s comes %s", (current, expected) => {
     expect(nextStepId(MACOS_SEQUENCE, current)).toBe(expected);
   });
 
-  // Windows goes straight from the key to done.
-  it("on Windows, goes from apiKey to done", () => {
-    expect(nextStepId(WINDOWS_SEQUENCE, "apiKey")).toBe("done");
+  // Windows goes straight from privacy to done.
+  it("on Windows, goes from privacy to done", () => {
+    expect(nextStepId(WINDOWS_SEQUENCE, "privacy")).toBe("done");
     expect(nextStepId(WINDOWS_SEQUENCE, "done")).toBeNull();
   });
 
@@ -64,16 +63,15 @@ describe("previousStepId", () => {
   // Walks backward through the macOS sequence.
   it.each<[StepId, StepId | null]>([
     ["privacy", null],
-    ["apiKey", "privacy"],
-    ["permissions", "apiKey"],
+    ["permissions", "privacy"],
     ["done", "permissions"],
   ])("on macOS, before %s comes %s", (current, expected) => {
     expect(previousStepId(MACOS_SEQUENCE, current)).toBe(expected);
   });
 
-  // Windows goes back from done to the key.
-  it("on Windows, goes back from done to apiKey", () => {
-    expect(previousStepId(WINDOWS_SEQUENCE, "done")).toBe("apiKey");
+  // Windows goes back from done to privacy.
+  it("on Windows, goes back from done to privacy", () => {
+    expect(previousStepId(WINDOWS_SEQUENCE, "done")).toBe("privacy");
   });
 
   // A step missing from the sequence has no previous step.
@@ -86,9 +84,9 @@ describe("previousStepId", () => {
 describe("stepProgress and formatStepProgress", () => {
   // Positions are 1-based.
   it("reports 1-based positions", () => {
-    expect(stepProgress(MACOS_SEQUENCE, "privacy")).toEqual({ position: 1, total: 4 });
-    expect(stepProgress(MACOS_SEQUENCE, "done")).toEqual({ position: 4, total: 4 });
-    expect(stepProgress(WINDOWS_SEQUENCE, "done")).toEqual({ position: 3, total: 3 });
+    expect(stepProgress(MACOS_SEQUENCE, "privacy")).toEqual({ position: 1, total: 3 });
+    expect(stepProgress(MACOS_SEQUENCE, "done")).toEqual({ position: 3, total: 3 });
+    expect(stepProgress(WINDOWS_SEQUENCE, "done")).toEqual({ position: 2, total: 2 });
   });
 
   // An unknown step has no progress.
@@ -98,7 +96,7 @@ describe("stepProgress and formatStepProgress", () => {
 
   // The French label, or nothing for an unknown step.
   it("formats the progress in French", () => {
-    expect(formatStepProgress({ position: 2, total: 4 })).toBe("Étape 2 sur 4");
+    expect(formatStepProgress({ position: 2, total: 3 })).toBe("Étape 2 sur 3");
     expect(formatStepProgress(null)).toBe("");
   });
 });
@@ -151,7 +149,7 @@ describe("resolveStartStep", () => {
 
   // The fallback is the sequence's first step, whatever it is.
   it("falls back to the sequence's own first step", () => {
-    expect(resolveStartStep(["apiKey", "done"], "permissions")).toBe("apiKey");
+    expect(resolveStartStep(["done", "privacy"], "permissions")).toBe("done");
   });
 
   // Works on the sequences buildStepSequence actually produces.
@@ -163,7 +161,7 @@ describe("resolveStartStep", () => {
 
 describe("shouldResumeAtPermissions", () => {
   // Rust asks, macOS has the step, not resumed yet, user elsewhere: jump.
-  it.each<StepId | null>([null, "privacy", "apiKey", "done"])("resumes on macOS from %s", (currentStep) => {
+  it.each<StepId | null>([null, "privacy", "done"])("resumes on macOS from %s", (currentStep) => {
     expect(shouldResumeAtPermissions(MACOS_SEQUENCE, "permissions", false, currentStep)).toBe(true);
   });
 
@@ -173,17 +171,17 @@ describe("shouldResumeAtPermissions", () => {
   });
 
   // Rust did not ask for it.
-  it.each<StepId | null>([null, "privacy", "apiKey", "done"])("does not resume for a privacy request from %s", (currentStep) => {
+  it.each<StepId | null>([null, "privacy", "done"])("does not resume for a privacy request from %s", (currentStep) => {
     expect(shouldResumeAtPermissions(MACOS_SEQUENCE, "privacy", false, currentStep)).toBe(false);
   });
 
   // Windows has no permissions step.
-  it.each<StepId | null>([null, "privacy", "apiKey", "done"])("never resumes on Windows from %s", (currentStep) => {
+  it.each<StepId | null>([null, "privacy", "done"])("never resumes on Windows from %s", (currentStep) => {
     expect(shouldResumeAtPermissions(WINDOWS_SEQUENCE, "permissions", false, currentStep)).toBe(false);
   });
 
   // Already resumed this session: never again, whatever the step.
-  it.each<StepId | null>([null, "privacy", "apiKey", "permissions", "done"])(
+  it.each<StepId | null>([null, "privacy", "permissions", "done"])(
     "does not resume twice, from %s",
     (currentStep) => {
       expect(shouldResumeAtPermissions(MACOS_SEQUENCE, "permissions", true, currentStep)).toBe(false);
@@ -226,7 +224,7 @@ describe("resume at most once per session", () => {
   it("jumps once on a late request, then lets the user navigate", () => {
     const started = startSession(MACOS_SEQUENCE, "privacy");
     const jumped = applyResumeCheck(started, MACOS_SEQUENCE, "permissions");
-    const navigatedBack: ResumeSession = { ...jumped, currentStep: "apiKey" };
+    const navigatedBack: ResumeSession = { ...jumped, currentStep: "privacy" };
     expect(started).toEqual({ currentStep: "privacy", resumed: false });
     expect(jumped).toEqual({ currentStep: "permissions", resumed: true });
     expect(applyResumeCheck(navigatedBack, MACOS_SEQUENCE, "permissions")).toEqual(navigatedBack);
@@ -244,8 +242,8 @@ describe("resume at most once per session", () => {
   it("never jumps on Windows", () => {
     const started = startSession(WINDOWS_SEQUENCE, "permissions");
     expect(started).toEqual({ currentStep: "privacy", resumed: false });
-    expect(applyResumeCheck({ ...started, currentStep: "apiKey" }, WINDOWS_SEQUENCE, "permissions")).toEqual({
-      currentStep: "apiKey",
+    expect(applyResumeCheck({ ...started, currentStep: "done" }, WINDOWS_SEQUENCE, "permissions")).toEqual({
+      currentStep: "done",
       resumed: false,
     });
   });

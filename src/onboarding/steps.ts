@@ -5,7 +5,6 @@ import type { OnboardingStartStep, Platform, StepId } from "./types";
 /** French title shown above each step. */
 export const STEP_TITLES: Readonly<Record<StepId, string>> = {
   privacy: "Ce que cursordef envoie",
-  apiKey: "Clé API",
   permissions: "Autorisations macOS",
   done: "C'est prêt",
 };
@@ -20,9 +19,9 @@ export interface StepProgress {
 export function buildStepSequence(platform: Platform): StepId[] {
   // Only macOS gates text capture behind Accessibility / Screen Recording.
   if (platform === "macos") {
-    return ["privacy", "apiKey", "permissions", "done"];
+    return ["privacy", "permissions", "done"];
   }
-  return ["privacy", "apiKey", "done"];
+  return ["privacy", "done"];
 }
 
 /** Step after `current`, or `null` at the end or when `current` is not in the sequence. */

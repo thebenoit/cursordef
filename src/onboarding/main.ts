@@ -1,4 +1,4 @@
-// Lane D — onboarding UI: privacy disclosure, API key entry, macOS permissions, shortcut.
+// Lane D — onboarding UI: privacy disclosure, macOS permissions, shortcut.
 
 import { getOnboardingStartStep, getPermissionStatus } from "./api";
 import { element } from "./dom";
@@ -14,7 +14,6 @@ import {
   stepProgress,
 } from "./steps";
 import type { OnboardingStartStep, Platform, StepId } from "./types";
-import { renderApiKeyStep } from "./views/apiKeyView";
 import { renderDoneStep } from "./views/doneView";
 import { renderPermissionsStep } from "./views/permissionsView";
 import { renderPrivacyStep } from "./views/privacyView";
@@ -54,8 +53,6 @@ function renderStepView(stepId: StepId, context: StepContext): StepView {
   switch (stepId) {
     case "privacy":
       return renderPrivacyStep(context);
-    case "apiKey":
-      return renderApiKeyStep(context);
     case "permissions":
       return renderPermissionsStep(context, permissionRequirementsFor(context.platform));
     case "done":

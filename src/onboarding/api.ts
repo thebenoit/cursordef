@@ -6,32 +6,6 @@ import { parsePermissionStatus } from "./permissions";
 import { parseOnboardingStartStep } from "./steps";
 import type { OnboardingStartStep, PermissionStatus, PrivacySettingsKind } from "./types";
 
-/** API key availability reported by Rust. */
-export interface ApiKeyStatus {
-  hasUserKey: boolean;
-  hasDefaultKey: boolean;
-}
-
-/** Stores the key in the OS keychain; rejects with a French message. */
-export function saveApiKey(key: string): Promise<void> {
-  return invoke<void>("save_api_key", { key });
-}
-
-/** Removes the user's own key from the OS keychain; rejects with a French message. */
-export function deleteApiKey(): Promise<void> {
-  return invoke<void>("delete_api_key");
-}
-
-/** Reports whether the user saved their own key and whether a default key is bundled. */
-export function getApiKeyStatus(): Promise<ApiKeyStatus> {
-  return invoke<ApiKeyStatus>("get_api_key_status");
-}
-
-/** True when a key is already stored on this machine (user key or bundled default). */
-export function hasApiKey(): Promise<boolean> {
-  return invoke<boolean>("has_api_key");
-}
-
 /** Current permission state; rejects if Rust returns an unexpected shape. */
 export async function getPermissionStatus(): Promise<PermissionStatus> {
   const status = parsePermissionStatus(await invoke<unknown>("get_permission_status"));
