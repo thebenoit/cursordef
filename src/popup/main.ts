@@ -4,7 +4,6 @@
 import { listen } from "@tauri-apps/api/event";
 import {
   INITIAL_BUBBLE_STATE,
-  canCopy,
   canRate,
   canRetry,
   nextRating,
@@ -24,13 +23,9 @@ import type { BubbleActionId } from "./errorPresentation";
 import { ERROR_ACTION_ATTRIBUTE, queryBubbleElements, renderBubble, type BubbleElements } from "./view";
 import { deriveBubbleViewModel, parseBubbleActionId } from "./viewModel";
 
-/** How long the "Copié" feedback stays on the copy button. */
-const COPY_FEEDBACK_MS = 1500;
-
-/** Mutable shell around the pure state: current state, DOM handles, copy-feedback timer. */
+/** Mutable shell around the pure state: current state and DOM handles. */
 let state: BubbleState = INITIAL_BUBBLE_STATE;
 let elements: BubbleElements | null = null;
-let copyFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** Applies an action, repaints, and returns the new state. */
 function dispatch(action: BubbleAction): BubbleState {
@@ -70,7 +65,6 @@ function handleDefinitionEvent(raw: unknown): void {
 
 /** Rust hid the window: drop the state so a stale answer never flashes on the next show. */
 function handleHideEvent(): void {
-  clearCopyFeedbackTimer();
   dispatch({ type: "hide" });
 }
 
@@ -95,34 +89,6 @@ async function rateCurrentDefinition(clicked: "up" | "down"): Promise<void> {
   } catch (error) {
     logCommandFailure("rate_definition", error);
   }
-}
-
-/** Copies the visible definition and briefly shows "Copié". */
-async function copyCurrentDefinition(): Promise<void> {
-  if (!canCopy(state)) return;
-  try {
-    await commands.copyText(state.text.trim());
-    dispatch({ type: "copied" });
-    scheduleCopyFeedbackReset();
-  } catch (error) {
-    logCommandFailure("copy_text", error);
-  }
-}
-
-/** Restarts the "Copié" timer so repeated clicks keep the feedback visible. */
-function scheduleCopyFeedbackReset(): void {
-  clearCopyFeedbackTimer();
-  copyFeedbackTimer = setTimeout(() => {
-    copyFeedbackTimer = null;
-    dispatch({ type: "copy_feedback_expired" });
-  }, COPY_FEEDBACK_MS);
-}
-
-/** Cancels a pending "Copié" reset. */
-function clearCopyFeedbackTimer(): void {
-  if (copyFeedbackTimer === null) return;
-  clearTimeout(copyFeedbackTimer);
-  copyFeedbackTimer = null;
 }
 
 /** Réessayer / Régénérer: switch to loading, then ask Rust to rerun the lookup. */
@@ -189,9 +155,7 @@ function bindUserControls(view: BubbleElements): void {
   preventFocusOnMouseDown(view.root);
   view.closeButton.addEventListener("click", () => closeBubbleWindow());
   view.rateUp.addEventListener("click", () => void rateCurrentDefinition("up"));
-  view.rateDown.addEventListener("click", () => void rateCurrentDefinition("down"));
-  view.copy.addEventListener("click", () => void copyCurrentDefinition());
-  view.errorActions.addEventListener("click", handleErrorActionsClick);
+  view.rateDown.addEventListener("click", () => void rateCurrentDefinition("down"));  view.errorActions.addEventListener("click", handleErrorActionsClick);
 }
 
 /** Boots the bubble once the DOM is parsed. */

@@ -168,6 +168,14 @@ body {
   justify-content: flex-end;
 }
 
+/* Decorative app logo: pushed to the left, controls stay on the right; not clickable. */
+.bubble__logo {
+  width: 20px;
+  height: 20px;
+  margin-right: auto;
+  pointer-events: none;
+}
+
 /* Text and icon buttons. */
 .bubble__button,
 .bubble__icon-button {

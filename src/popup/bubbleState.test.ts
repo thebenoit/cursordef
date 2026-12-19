@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   INITIAL_BUBBLE_STATE,
-  canCopy,
   canRate,
   canRetry,
   isAwaitingDefinition,
@@ -70,9 +69,9 @@ describe("show", () => {
 
   // A new show replaces a lookup in progress, dropping its text and rating.
   it("replaces the previous lookup", () => {
-    const previous = { ...doneState(), rating: "up" as const, copied: true };
+    const previous = { ...doneState(), rating: "up" as const };
     const state = reduceBubbleState(previous, showAction({ lookup_id: 6, term: "autre" }));
-    expect(state).toMatchObject({ phase: "loading", lookupId: 6, term: "autre", text: "", rating: "none", copied: false });
+    expect(state).toMatchObject({ phase: "loading", lookupId: 6, term: "autre", text: "", rating: "none" });
   });
 
   // Silent capture errors keep the bubble hidden but remember the failure.
@@ -220,8 +219,8 @@ describe("retry", () => {
 
   // Retry from done resets the text and feedback but keeps the lookup.
   it("resets a done lookup to loading", () => {
-    const done = { ...doneState(), rating: "down" as const, copied: true };
-    expect(reduceBubbleState(done, RETRY)).toEqual({ ...done, phase: "loading", text: "", error: null, rating: "none", copied: false });
+    const done = { ...doneState(), rating: "down" as const };
+    expect(reduceBubbleState(done, RETRY)).toEqual({ ...done, phase: "loading", text: "", error: null, rating: "none" });
   });
 
   // Retry from an AI error clears the error.
@@ -307,31 +306,6 @@ describe("nextRating", () => {
   });
 });
 
-describe("copy", () => {
-  // Copy is accepted once text is visible, during or after the stream.
-  it("marks copied while streaming and when done", () => {
-    expect(reduceAll([showAction(), chunk("x"), { type: "copied" }]).copied).toBe(true);
-    expect(reduceBubbleState(doneState(), { type: "copied" }).copied).toBe(true);
-  });
-
-  // Copy is refused when there is no text, or only whitespace.
-  it.each<[string, () => BubbleState]>([
-    ["loading", () => reduceAll([showAction()])],
-    ["whitespace only", () => reduceAll([showAction(), chunk("  ")])],
-    ["capture error", () => captureFailedState("SelectionTooLong")],
-    ["hidden", () => INITIAL_BUBBLE_STATE],
-  ])("is refused while %s", (_label, build) => {
-    const state = build();
-    expect(reduceBubbleState(state, { type: "copied" })).toBe(state);
-  });
-
-  // The copy feedback expires.
-  it("clears copied when the feedback expires", () => {
-    const copied = reduceBubbleState(doneState(), { type: "copied" });
-    expect(reduceBubbleState(copied, { type: "copy_feedback_expired" }).copied).toBe(false);
-  });
-});
-
 describe("guards", () => {
   // isForCurrentLookup needs a current id equal to the event's.
   it("isForCurrentLookup", () => {
@@ -348,13 +322,9 @@ describe("guards", () => {
     expect(isAwaitingDefinition(INITIAL_BUBBLE_STATE)).toBe(false);
   });
 
-  // canRetry, canRate and canCopy on the main states.
-  it("canRetry / canRate / canCopy", () => {
-    expect([canRetry(doneState()), canRate(doneState()), canCopy(doneState())]).toEqual([true, true, true]);
-    expect([canRetry(INITIAL_BUBBLE_STATE), canRate(INITIAL_BUBBLE_STATE), canCopy(INITIAL_BUBBLE_STATE)]).toEqual([
-      false,
-      false,
-      false,
-    ]);
+  // canRetry and canRate on the main states.
+  it("canRetry / canRate", () => {
+    expect([canRetry(doneState()), canRate(doneState())]).toEqual([true, true]);
+    expect([canRetry(INITIAL_BUBBLE_STATE), canRate(INITIAL_BUBBLE_STATE)]).toEqual([false, false]);
   });
 });

@@ -25,8 +25,6 @@ export interface BubbleState {
   /** True when the lookup stopped at capture (no AI request: no retry, no "sans contexte"). */
   captureFailed: boolean;
   rating: Rating;
-  /** True briefly after "Copier" succeeded. */
-  copied: boolean;
 }
 
 export type BubbleAction =
@@ -35,9 +33,7 @@ export type BubbleAction =
   | { type: "hide" }
   | { type: "retry_requested" }
   | { type: "retry_failed" }
-  | { type: "rated"; rating: Rating }
-  | { type: "copied" }
-  | { type: "copy_feedback_expired" };
+  | { type: "rated"; rating: Rating };
 
 export const INITIAL_BUBBLE_STATE: BubbleState = {
   phase: "hidden",
@@ -48,7 +44,6 @@ export const INITIAL_BUBBLE_STATE: BubbleState = {
   error: null,
   captureFailed: false,
   rating: "none",
-  copied: false,
 };
 
 /** Applies one action and returns the next state (never mutates the input). */
@@ -66,10 +61,6 @@ export function reduceBubbleState(state: BubbleState, action: BubbleAction): Bub
       return applyFailure(state, presentAiError("Unknown"));
     case "rated":
       return canRate(state) ? { ...state, rating: action.rating } : state;
-    case "copied":
-      return canCopy(state) ? { ...state, copied: true } : state;
-    case "copy_feedback_expired":
-      return { ...state, copied: false };
   }
 }
 
@@ -138,7 +129,7 @@ function applyFailure(state: BubbleState, presentation: ErrorPresentation): Bubb
 /** Restarts the current lookup from a clean loading state. */
 function applyRetryRequested(state: BubbleState): BubbleState {
   if (!canRetry(state)) return state;
-  return { ...state, phase: "loading", text: "", error: null, rating: "none", copied: false };
+  return { ...state, phase: "loading", text: "", error: null, rating: "none" };
 }
 
 /** Retry applies only to a finished AI lookup (a capture failure has nothing to resend). */
@@ -151,11 +142,6 @@ export function canRetry(state: BubbleState): boolean {
 export function canRate(state: BubbleState): boolean {
   const finished = state.phase === "done" || state.phase === "error";
   return finished && state.lookupId !== null && state.text.trim().length > 0;
-}
-
-/** Copy is available as soon as some definition text is visible. */
-export function canCopy(state: BubbleState): boolean {
-  return state.phase !== "hidden" && state.text.trim().length > 0;
 }
 
 /** Clicking the active thumb again clears the rating; otherwise it selects the new one. */

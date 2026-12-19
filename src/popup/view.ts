@@ -15,7 +15,6 @@ export interface BubbleElements {
   errorActions: HTMLElement;
   rateUp: HTMLButtonElement;
   rateDown: HTMLButtonElement;
-  copy: HTMLButtonElement;
 }
 
 /** Data attribute carrying the action id on dynamically built error buttons. */
@@ -39,7 +38,6 @@ export function queryBubbleElements(doc: Document): BubbleElements | null {
     errorActions: findElement(doc, "bubble-error-actions"),
     rateUp: findElement<HTMLButtonElement>(doc, "bubble-rate-up"),
     rateDown: findElement<HTMLButtonElement>(doc, "bubble-rate-down"),
-    copy: findElement<HTMLButtonElement>(doc, "bubble-copy"),
   };
   // Every field must exist for the renderer to work.
   const complete = Object.values(elements).every((element) => element !== null);
@@ -93,12 +91,10 @@ function createErrorActionButton(action: ErrorActionButton): HTMLButtonElement {
   return button;
 }
 
-/** Rating thumbs (with pressed state) and copy button. */
+/** Rating thumbs with their pressed state (the logo is static markup). */
 function renderFooter(elements: BubbleElements, view: BubbleViewModel): void {
   renderToggleButton(elements.rateUp, view.showRating, view.ratedUp);
   renderToggleButton(elements.rateDown, view.showRating, view.ratedDown);
-  elements.copy.hidden = !view.showCopy;
-  elements.copy.textContent = view.copyLabel;
 }
 
 /** Shows/hides a toggle button and reflects whether it is pressed. */

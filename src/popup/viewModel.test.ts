@@ -33,8 +33,6 @@ describe("deriveBubbleViewModel", () => {
       showRating: false,
       ratedUp: false,
       ratedDown: false,
-      showCopy: false,
-      copyLabel: "Copier",
     });
   });
 
@@ -45,23 +43,21 @@ describe("deriveBubbleViewModel", () => {
       title: "mot",
       showLoading: true,
       showRating: false,
-      showCopy: false,
     });
   });
 
-  // While streaming: text and copy, no rating yet.
+  // While streaming: text, no rating yet.
   it("describes streaming", () => {
     expect(deriveBubbleViewModel(stateAfter({}, CHUNK))).toMatchObject({
       showLoading: false,
       definitionText: "Définition.",
-      showCopy: true,
       showRating: false,
     });
   });
 
-  // Done: rating and copy available.
+  // Done: rating available.
   it("describes done", () => {
-    expect(deriveBubbleViewModel(stateAfter({}, CHUNK, DONE))).toMatchObject({ showRating: true, showCopy: true, errorMessage: null });
+    expect(deriveBubbleViewModel(stateAfter({}, CHUNK, DONE))).toMatchObject({ showRating: true, errorMessage: null });
   });
 
   // Rating flags follow the state.
@@ -70,13 +66,6 @@ describe("deriveBubbleViewModel", () => {
     const down = deriveBubbleViewModel(stateAfter({}, CHUNK, DONE, { type: "rated", rating: "down" }));
     expect([up.ratedUp, up.ratedDown]).toEqual([true, false]);
     expect([down.ratedUp, down.ratedDown]).toEqual([false, true]);
-  });
-
-  // The copy label switches to Copié, then back.
-  it("switches Copier / Copié", () => {
-    const copied = stateAfter({}, CHUNK, DONE, { type: "copied" });
-    expect(deriveBubbleViewModel(copied).copyLabel).toBe("Copié");
-    expect(deriveBubbleViewModel(reduceBubbleState(copied, { type: "copy_feedback_expired" })).copyLabel).toBe("Copier");
   });
 
   // An AI error shows its message and labelled buttons.
