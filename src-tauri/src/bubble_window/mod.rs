@@ -30,7 +30,9 @@ use fallback as platform;
 
 use std::sync::Arc;
 
+#[cfg(any(target_os = "macos", test))]
 use tauri::utils::config::WindowEffectsConfig;
+#[cfg(any(target_os = "macos", test))]
 use tauri::window::{Effect, EffectState, EffectsBuilder};
 use tauri::{AppHandle, Manager, Monitor, Runtime, WebviewWindow};
 
@@ -51,7 +53,8 @@ pub use placement::compute_bubble_origin;
 /// Label of the bubble window declared in tauri.conf.json.
 pub const BUBBLE_WINDOW_LABEL: &str = "bubble";
 
-/// Corner radius of the native blur, kept equal to the `.bubble` card radius in `styles.css`.
+/// Corner radius of the native blur on macOS, kept equal to the `.bubble` card radius in `styles.css`.
+#[cfg(any(target_os = "macos", test))]
 const BUBBLE_GLASS_CORNER_RADIUS: f64 = 14.0;
 
 /// Turns the "bubble" window into a surface that never steals focus, then adds the frosted glass.
@@ -70,21 +73,24 @@ pub fn prepare_bubble_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), Bubbl
     Ok(())
 }
 
-/// Adds Tauri's built-in native blur behind the transparent webview (macOS `Popover` material,
-/// Windows `Acrylic`; ignored elsewhere). The CSS card stays readable if the effect is missing.
+/// Adds Tauri's built-in native blur behind the transparent webview on macOS (`Popover` material).
+/// Disabled on Windows, where `Acrylic` renders poorly on a borderless rounded panel.
+#[cfg(target_os = "macos")]
 fn apply_frosted_glass_effect_or_log<R: Runtime>(window: &WebviewWindow<R>) {
     if let Err(error) = window.set_effects(frosted_glass_effects()) {
         crate::app::log::log_warning(&format!("effet de verre dépoli impossible : {error}"));
     }
 }
 
-/// Effects config: Tauri picks the first effect supported by the current platform.
+/// No-op outside macOS: the bubble uses the CSS card surface without native blur.
+#[cfg(not(target_os = "macos"))]
+fn apply_frosted_glass_effect_or_log<R: Runtime>(_window: &WebviewWindow<R>) {}
+
+/// Effects config for macOS: `Popover` follows the light/dark appearance like the CSS tokens.
+#[cfg(any(target_os = "macos", test))]
 fn frosted_glass_effects() -> WindowEffectsConfig {
     EffectsBuilder::new()
-        // macOS: `Popover` follows the light/dark appearance like the CSS tokens.
         .effect(Effect::Popover)
-        // Windows 10/11: acrylic is the translucent frosted material.
-        .effect(Effect::Acrylic)
         // The panel never activates the app, so "follow window state" would look inactive.
         .state(EffectState::Active)
         .radius(BUBBLE_GLASS_CORNER_RADIUS)
@@ -234,11 +240,11 @@ fn read_bubble_logical_size<R: Runtime>(window: &WebviewWindow<R>) -> BubbleSize
 mod tests {
     use super::*;
 
-    // Each platform gets its frosted material: Popover on macOS, Acrylic on Windows.
+    // Only macOS gets the native Popover blur; Windows Acrylic is disabled.
     #[test]
-    fn frosted_glass_effects_lists_macos_then_windows_material() {
+    fn frosted_glass_effects_uses_macos_popover_only() {
         let effects = frosted_glass_effects();
-        assert_eq!(effects.effects, vec![Effect::Popover, Effect::Acrylic]);
+        assert_eq!(effects.effects, vec![Effect::Popover]);
     }
 
     // A non-activating panel must not show the greyed "inactive window" material.
