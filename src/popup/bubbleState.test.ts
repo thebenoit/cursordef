@@ -6,10 +6,12 @@ import {
   canRetry,
   isAwaitingDefinition,
   isForCurrentLookup,
-  nextRating,
+  planRatingSubmission,
   reduceBubbleState,
+  shouldCloseAfterRating,
   type BubbleAction,
   type BubbleState,
+  type ThumbRating,
 } from "./bubbleState";
 import type { BubbleShowPayload, CaptureErrorCode, DefinitionEvent } from "./contract";
 
@@ -293,17 +295,104 @@ describe("rating", () => {
   });
 });
 
-describe("nextRating", () => {
-  // Clicking the active thumb toggles it off; another thumb replaces it.
-  it.each([
-    ["none", "up", "up"],
-    ["none", "down", "down"],
-    ["up", "up", "none"],
-    ["down", "down", "none"],
-    ["up", "down", "down"],
-    ["down", "up", "up"],
-  ] as const)("from %s clicking %s gives %s", (current, clicked, expected) => {
-    expect(nextRating(current, clicked)).toBe(expected);
+describe("planRatingSubmission", () => {
+  // Both thumbs send exactly the clicked rating for the current lookup.
+  it.each<ThumbRating>(["up", "down"])("sends %s for a done definition", (clicked) => {
+    expect(planRatingSubmission(doneState(), clicked, null)).toEqual({ lookupId: LOOKUP_ID, rating: clicked });
+  });
+
+  // No toggle-off: clicking the thumb already selected still sends it.
+  it.each<ThumbRating>(["up", "down"])("re-sends %s when it is already the rating", (clicked) => {
+    const rated = reduceBubbleState(doneState(), { type: "rated", rating: clicked });
+    expect(planRatingSubmission(rated, clicked, null)).toEqual({ lookupId: LOOKUP_ID, rating: clicked });
+  });
+
+  // Switching thumbs sends the newly clicked one.
+  it("sends the other thumb when switching", () => {
+    const rated = reduceBubbleState(doneState(), { type: "rated", rating: "up" });
+    expect(planRatingSubmission(rated, "down", null)).toEqual({ lookupId: LOOKUP_ID, rating: "down" });
+  });
+
+  // An interrupted definition with text can still be rated.
+  it("sends a rating for an interrupted definition with text", () => {
+    const failed = reduceAll([showAction(), chunk("x"), definitionAction({ kind: "failed", data: "StreamInterrupted" })]);
+    expect(planRatingSubmission(failed, "down", null)).toEqual({ lookupId: LOOKUP_ID, rating: "down" });
+  });
+
+  // Rating not allowed: the click is ignored.
+  it.each<[string, () => BubbleState]>([
+    ["loading", () => reduceAll([showAction()])],
+    ["streaming", () => reduceAll([showAction(), chunk("x")])],
+    ["empty error", () => reduceAll([showAction(), DONE])],
+    ["capture error", () => captureFailedState("Unreadable")],
+    ["silent capture failure", () => captureFailedState("NothingSelected")],
+    ["hidden", () => INITIAL_BUBBLE_STATE],
+  ])("ignores the click while %s", (_label, build) => {
+    expect(planRatingSubmission(build(), "up", null)).toBeNull();
+  });
+
+  // Double click: this lookup was already rated, the bubble is closing.
+  it.each<ThumbRating>(["up", "down"])("ignores %s once this lookup was already submitted", (clicked) => {
+    expect(planRatingSubmission(doneState(), clicked, LOOKUP_ID)).toBeNull();
+  });
+
+  // A previous lookup's submission does not block the new one.
+  it("allows rating a new lookup after rating an older one", () => {
+    expect(planRatingSubmission(doneState(), "up", LOOKUP_ID - 1)).toEqual({ lookupId: LOOKUP_ID, rating: "up" });
+  });
+
+  // Lookup id 0 is a valid id, not "nothing submitted".
+  it("handles lookup id 0", () => {
+    const done = reduceAll([showAction({ lookup_id: 0 }), chunk("x", 0), definitionAction({ kind: "done" }, 0)]);
+    expect(planRatingSubmission(done, "up", null)).toEqual({ lookupId: 0, rating: "up" });
+    expect(planRatingSubmission(done, "up", 0)).toBeNull();
+  });
+
+  // Planning is pure: the state is not modified.
+  it("does not mutate the state", () => {
+    const done = Object.freeze(doneState());
+    const snapshot = { ...done };
+    planRatingSubmission(done, "up", null);
+    expect(done).toEqual(snapshot);
+  });
+});
+
+describe("shouldCloseAfterRating", () => {
+  // Same lookup still on screen (rating recorded or failed): close.
+  it("closes when the rated lookup is still displayed", () => {
+    expect(shouldCloseAfterRating(doneState(), LOOKUP_ID)).toBe(true);
+  });
+
+  // The rated state after a successful rate_definition still closes.
+  it("closes after the rated action was applied", () => {
+    const rated = reduceBubbleState(doneState(), { type: "rated", rating: "down" });
+    expect(shouldCloseAfterRating(rated, LOOKUP_ID)).toBe(true);
+  });
+
+  // rate_definition failed: state unchanged, the bubble still closes (user wants to dismiss).
+  it("closes when the rating failed and the state is unchanged", () => {
+    const failed = reduceAll([showAction(), chunk("x"), definitionAction({ kind: "failed", data: "StreamInterrupted" })]);
+    expect(shouldCloseAfterRating(failed, LOOKUP_ID)).toBe(true);
+  });
+
+  // A new lookup replaced the rated one while awaiting: never close it.
+  it.each<[string, () => BubbleState]>([
+    ["loading", () => reduceBubbleState(doneState(), showAction({ lookup_id: LOOKUP_ID + 1 }))],
+    ["done", () => reduceAll([showAction({ lookup_id: LOOKUP_ID + 1 }), chunk("y", LOOKUP_ID + 1), definitionAction({ kind: "done" }, LOOKUP_ID + 1)])],
+    ["capture error", () => reduceBubbleState(doneState(), showAction({ lookup_id: LOOKUP_ID + 1, capture_error: "SelectionTooLong" }))],
+  ])("keeps a newer %s lookup open", (_label, build) => {
+    expect(shouldCloseAfterRating(build(), LOOKUP_ID)).toBe(false);
+  });
+
+  // Rust already hid the bubble meanwhile: no second close.
+  it("does not close an already hidden bubble", () => {
+    const hidden = reduceBubbleState(doneState(), { type: "hide" });
+    expect(shouldCloseAfterRating(hidden, LOOKUP_ID)).toBe(false);
+  });
+
+  // A silent capture failure reusing the id stays hidden: nothing to close.
+  it("does not close a hidden state with the same lookup id", () => {
+    expect(shouldCloseAfterRating(captureFailedState("NothingSelected"), LOOKUP_ID)).toBe(false);
   });
 });
 

@@ -158,7 +158,33 @@ export function canCopy(state: BubbleState): boolean {
   return state.phase !== "hidden" && state.text.trim().length > 0;
 }
 
-/** Clicking the active thumb again clears the rating; otherwise it selects the new one. */
-export function nextRating(current: Rating, clicked: Exclude<Rating, "none">): Rating {
-  return current === clicked ? "none" : clicked;
+/** A thumb the user can click (no toggle-off: rating closes the bubble). */
+export type ThumbRating = Exclude<Rating, "none">;
+
+/** Rating to send to rate_definition for one lookup. */
+export interface RatingSubmission {
+  lookupId: number;
+  rating: ThumbRating;
+}
+
+/**
+ * Decides whether a 👍/👎 click sends a rating; null when the click must be ignored.
+ * `submittedLookupId` is the lookup already rated (one rating per lookup, the bubble closes after).
+ */
+export function planRatingSubmission(
+  state: BubbleState,
+  clicked: ThumbRating,
+  submittedLookupId: number | null,
+): RatingSubmission | null {
+  // Nothing to rate: no finished, non-empty definition on screen.
+  if (!canRate(state) || state.lookupId === null) return null;
+  // Double click: this lookup's rating is already sent and the bubble is closing.
+  if (submittedLookupId === state.lookupId) return null;
+  return { lookupId: state.lookupId, rating: clicked };
+}
+
+/** After rating (success or failure), close only if the rated lookup is still on screen. */
+export function shouldCloseAfterRating(state: BubbleState, ratedLookupId: number): boolean {
+  // A new lookup arrived meanwhile, or Rust already hid the bubble: leave it alone.
+  return state.phase !== "hidden" && isForCurrentLookup(state, ratedLookupId);
 }
