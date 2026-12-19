@@ -18,6 +18,12 @@ export type StepId = "privacy" | "apiKey" | "permissions" | "done";
 
 /** Which optional permissions the current build needs. */
 export interface PermissionRequirements {
-  /** True only when the OCR fallback is enabled (design: asked only if the probe keeps OCR). */
+  /** True when the Vision OCR fallback runs, i.e. on macOS (decision 7A). */
   screenRecordingRequired: boolean;
 }
+
+/** How a "Autoriser" click ended: granted, still denied, or the command failed. */
+export type PermissionRequestOutcome =
+  | { kind: "granted" }
+  | { kind: "denied" }
+  | { kind: "failed"; message: string };

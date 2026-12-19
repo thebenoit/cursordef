@@ -25,8 +25,24 @@ export async function getPermissionStatus(): Promise<PermissionStatus> {
 }
 
 /** Shows the macOS Accessibility prompt; resolves to whether it is granted now. */
-export function requestAccessibilityPermission(): Promise<boolean> {
-  return invoke<boolean>("request_accessibility_permission");
+export async function requestAccessibilityPermission(): Promise<boolean> {
+  return expectBooleanReply(await invoke<unknown>("request_accessibility_permission"));
+}
+
+/**
+ * Shows the macOS Screen Recording prompt; resolves to whether it is granted now.
+ * macOS may only report `true` after the app is restarted.
+ */
+export async function requestScreenRecordingPermission(): Promise<boolean> {
+  return expectBooleanReply(await invoke<unknown>("request_screen_recording_permission"));
+}
+
+/** Rejects with a French message when a permission command does not return a boolean. */
+function expectBooleanReply(reply: unknown): boolean {
+  if (typeof reply !== "boolean") {
+    throw new Error("Réponse inattendue lors de la demande d'autorisation.");
+  }
+  return reply;
 }
 
 /** Opens the matching pane of the OS privacy settings. */

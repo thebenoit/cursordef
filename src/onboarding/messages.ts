@@ -1,6 +1,64 @@
 // Pure helpers turning command results into French text for the onboarding.
 
-import type { Platform } from "./types";
+import type { FeedbackTone } from "./dom";
+import type { PermissionRequestOutcome, Platform, PrivacySettingsKind } from "./types";
+
+/** Feedback text and tone shown under a permission row. */
+export interface PermissionFeedback {
+  text: string;
+  tone: FeedbackTone;
+}
+
+/** Name of each pane under Réglages Système › Confidentialité et sécurité. */
+export const PRIVACY_PANE_NAMES: Readonly<Record<PrivacySettingsKind, string>> = {
+  accessibility: "Accessibilité",
+  screen_recording: "Enregistrement de l'écran",
+};
+
+/** Feedback after "Autoriser" was granted, per permission. */
+const GRANTED_MESSAGES: Readonly<Record<PrivacySettingsKind, string>> = {
+  accessibility: "Accessibilité autorisée.",
+  screen_recording: "Enregistrement de l'écran autorisé. Si macOS te le propose, quitte et rouvre cursordef pour l'activer.",
+};
+
+/** Feedback after "Autoriser" when the permission is still missing, per permission. */
+const DENIED_MESSAGES: Readonly<Record<PrivacySettingsKind, string>> = {
+  accessibility: "Pas encore autorisée. Active cursordef avec « Ouvrir les réglages », puis reviens ici.",
+  screen_recording:
+    "Pas encore autorisé. Accepte la demande de macOS si elle s'affiche, sinon active cursordef avec « Ouvrir les réglages ». macOS peut ensuite demander de rouvrir l'app.",
+};
+
+/** French feedback for the result of an "Autoriser" click. */
+export function describePermissionRequestOutcome(
+  kind: PrivacySettingsKind,
+  outcome: PermissionRequestOutcome,
+): PermissionFeedback {
+  switch (outcome.kind) {
+    case "granted":
+      return { text: GRANTED_MESSAGES[kind], tone: "success" };
+    case "denied":
+      return { text: DENIED_MESSAGES[kind], tone: "info" };
+    case "failed":
+      // The prompt could not be shown: point to the manual path.
+      return { text: `Impossible de demander l'autorisation : ${asSentence(outcome.message)} Utilise « Ouvrir les réglages ».`, tone: "error" };
+  }
+}
+
+/** French feedback when System Settings could not be opened: give the path to follow by hand. */
+export function describeOpenSettingsFailure(kind: PrivacySettingsKind, message: string): PermissionFeedback {
+  const path = `Réglages Système › Confidentialité et sécurité › ${PRIVACY_PANE_NAMES[kind]}`;
+  return { text: `Impossible d'ouvrir les réglages : ${asSentence(message)} Ouvre ${path}.`, tone: "error" };
+}
+
+/** Trims `text` and ends it with a period unless it already ends with punctuation. */
+function asSentence(text: string): string {
+  const trimmed = text.trim();
+  // An empty message falls back to the generic one, which is already a sentence.
+  if (trimmed.length === 0) {
+    return GENERIC_ERROR_MESSAGE;
+  }
+  return /[.!?…]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+}
 
 /** Shown when a command fails without a usable message. */
 export const GENERIC_ERROR_MESSAGE = "Une erreur inattendue est survenue. Réessaie.";

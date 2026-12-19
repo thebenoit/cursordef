@@ -169,6 +169,17 @@ body {
   margin: 4px 0 10px;
 }
 
+/* Secondary hint under a permission (e.g. macOS may ask to restart). */
+.permission__note {
+  margin: -4px 0 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.permission .feedback {
+  margin-top: 8px;
+}
+
 .permission__actions,
 .recheck {
   display: flex;

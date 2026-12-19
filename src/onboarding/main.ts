@@ -2,7 +2,7 @@
 
 import { getPermissionStatus } from "./api";
 import { element } from "./dom";
-import { DEFAULT_PERMISSION_REQUIREMENTS, detectPlatformFromUserAgent } from "./permissions";
+import { detectPlatformFromUserAgent, permissionRequirementsFor } from "./permissions";
 import { buildStepSequence, formatStepProgress, nextStepId, previousStepId, STEP_TITLES, stepProgress } from "./steps";
 import type { Platform, StepId } from "./types";
 import { renderApiKeyStep } from "./views/apiKeyView";
@@ -28,7 +28,7 @@ async function resolvePlatform(): Promise<Platform> {
   }
 }
 
-/** Builds the view for one step. */
+/** Builds the view for one step (Windows never reaches "permissions": see `buildStepSequence`). */
 function renderStepView(stepId: StepId, context: StepContext): StepView {
   switch (stepId) {
     case "privacy":
@@ -36,7 +36,7 @@ function renderStepView(stepId: StepId, context: StepContext): StepView {
     case "apiKey":
       return renderApiKeyStep(context);
     case "permissions":
-      return renderPermissionsStep(context, DEFAULT_PERMISSION_REQUIREMENTS);
+      return renderPermissionsStep(context, permissionRequirementsFor(context.platform));
     case "done":
       return renderDoneStep(context);
   }
