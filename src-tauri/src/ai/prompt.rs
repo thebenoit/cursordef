@@ -6,10 +6,12 @@ use whatlang::Lang;
 
 use crate::domain::{DefinitionRequest, MAX_CONTEXT_CHARS};
 
-/// System prompt v1, verbatim from the design ("Prompt" section); `{lang}` is replaced.
-pub const SYSTEM_PROMPT_TEMPLATE: &str = "Tu expliques des termes à un lecteur pressé. \
-Réponds dans la langue {lang}. Donne la définition du terme tel qu'utilisé dans ce contexte, \
-en 1–3 phrases simples, puis un exemple court si utile. Pas de préambule.";
+/// System prompt: explain like the reader is five, from first principles; `{lang}` is replaced.
+pub const SYSTEM_PROMPT_TEMPLATE: &str = "Tu expliques des termes comme à un enfant de cinq ans, \
+en partant des principes de base. Réponds dans la langue {lang}. Donne la définition du terme \
+tel qu'utilisé dans ce contexte, en 1 à 3 phrases très simples et courtes qui disent ce que c'est, \
+à quoi ça sert et pourquoi ça existe. Pas de jargon : si un mot compliqué est indispensable, \
+explique-le tout de suite. Ajoute un exemple court du quotidien si utile. Pas de préambule.";
 
 /// Placeholder of the answer language in `SYSTEM_PROMPT_TEMPLATE`.
 pub const LANGUAGE_PLACEHOLDER: &str = "{lang}";
@@ -207,9 +209,11 @@ mod tests {
     fn system_prompt_is_verbatim_with_language_filled() {
         assert_eq!(
             build_system_prompt("en"),
-            "Tu expliques des termes à un lecteur pressé. Réponds dans la langue en. \
-Donne la définition du terme tel qu'utilisé dans ce contexte, en 1–3 phrases simples, \
-puis un exemple court si utile. Pas de préambule."
+            "Tu expliques des termes comme à un enfant de cinq ans, en partant des principes de base. \
+Réponds dans la langue en. Donne la définition du terme tel qu'utilisé dans ce contexte, \
+en 1 à 3 phrases très simples et courtes qui disent ce que c'est, à quoi ça sert et pourquoi ça existe. \
+Pas de jargon : si un mot compliqué est indispensable, explique-le tout de suite. \
+Ajoute un exemple court du quotidien si utile. Pas de préambule."
         );
     }
 
