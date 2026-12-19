@@ -1,15 +1,13 @@
 // Derives what the bubble displays from its state. Pure module: no Tauri or DOM access,
 // so every rendering decision can be unit-tested without a browser.
 
-import { canCopy, canRate, type BubbleState } from "./bubbleState";
+import { canRate, type BubbleState } from "./bubbleState";
 import { ACTION_LABELS, type BubbleActionId } from "./errorPresentation";
 
 /** French UI labels that are not error messages. */
 export const UI_LABELS = {
   noContextBadge: "sans contexte",
   loading: "Recherche de la définition…",
-  copy: "Copier",
-  copied: "Copié",
   rateUp: "Utile",
   rateDown: "Pas utile",
   close: "Fermer",
@@ -33,8 +31,6 @@ export interface BubbleViewModel {
   showRating: boolean;
   ratedUp: boolean;
   ratedDown: boolean;
-  showCopy: boolean;
-  copyLabel: string;
 }
 
 /** Builds the full view model for one state. */
@@ -50,8 +46,6 @@ export function deriveBubbleViewModel(state: BubbleState): BubbleViewModel {
     showRating: canRate(state),
     ratedUp: state.rating === "up",
     ratedDown: state.rating === "down",
-    showCopy: canCopy(state),
-    copyLabel: state.copied ? UI_LABELS.copied : UI_LABELS.copy,
   };
 }
 

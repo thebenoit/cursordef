@@ -15,6 +15,8 @@ export default defineConfig(async () => ({
     watch: { ignored: ["**/src-tauri/**"] },
   },
   build: {
+    // The CSP (default-src 'self') blocks data: URLs: emit every asset as a file, never inline it.
+    assetsInlineLimit: 0,
     rollupOptions: {
       input: {
         popup: resolve(__dirname, "src/popup/index.html"),

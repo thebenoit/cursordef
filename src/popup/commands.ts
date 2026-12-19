@@ -14,11 +14,6 @@ export function retryLookup(lookupId: number): Promise<void> {
   return invoke<void>("retry_lookup", { lookupId });
 }
 
-/** Copies the definition text to the clipboard (done in Rust: the bubble has no focus). */
-export function copyText(text: string): Promise<void> {
-  return invoke<void>("copy_text", { text });
-}
-
 /** Opens the onboarding window (API key and permissions settings). */
 export function openOnboarding(): Promise<void> {
   return invoke<void>("open_onboarding");
