@@ -4,7 +4,7 @@
 use serde::Serialize;
 use whatlang::Lang;
 
-use crate::domain::{DefinitionRequest, MAX_CONTEXT_CHARS};
+use crate::domain::{DefinitionRequest, ExplanationLevel, MAX_CONTEXT_CHARS};
 
 /// System prompt: explain like the reader is five, from first principles; `{lang}` is replaced.
 pub const SYSTEM_PROMPT_TEMPLATE: &str = "Tu expliques des termes comme à un enfant de cinq ans, \
@@ -12,6 +12,12 @@ en partant des principes de base. Réponds dans la langue {lang}. Donne la défi
 tel qu'utilisé dans ce contexte, en 1 à 3 phrases très simples et courtes qui disent ce que c'est, \
 à quoi ça sert et pourquoi ça existe. Pas de jargon : si un mot compliqué est indispensable, \
 explique-le tout de suite. Ajoute un exemple court du quotidien si utile. Pas de préambule.";
+
+/// Appended to the system prompt for `ExplanationLevel::Simpler` ("Plus simple").
+/// Comes last so it overrides the "1 à 3 phrases" and optional-example rules above.
+pub const SIMPLER_INSTRUCTION: &str = "Cette fois, explique encore plus simplement : \
+une ou deux phrases très courtes, avec les mots les plus courants possible, \
+et un exemple concret de la vie de tous les jours. Aucun jargon, aucun mot technique.";
 
 /// Placeholder of the answer language in `SYSTEM_PROMPT_TEMPLATE`.
 pub const LANGUAGE_PLACEHOLDER: &str = "{lang}";
@@ -44,7 +50,7 @@ pub fn build_chat_messages(request: &DefinitionRequest) -> Vec<ChatMessage> {
     vec![
         ChatMessage {
             role: "system",
-            content: build_system_prompt(&request.language),
+            content: build_system_prompt_for_level(&request.language, request.level),
         },
         ChatMessage {
             role: "user",
@@ -56,6 +62,16 @@ pub fn build_chat_messages(request: &DefinitionRequest) -> Vec<ChatMessage> {
 /// System prompt with the language placeholder filled (invalid codes fall back to French).
 pub fn build_system_prompt(language: &str) -> String {
     SYSTEM_PROMPT_TEMPLATE.replace(LANGUAGE_PLACEHOLDER, &sanitize_language_code(language))
+}
+
+/// System prompt for a wording level: `Simpler` keeps the standard rules (language included)
+/// and appends `SIMPLER_INSTRUCTION`.
+pub fn build_system_prompt_for_level(language: &str, level: ExplanationLevel) -> String {
+    let standard = build_system_prompt(language);
+    match level {
+        ExplanationLevel::Standard => standard,
+        ExplanationLevel::Simpler => format!("{standard} {SIMPLER_INSTRUCTION}"),
+    }
 }
 
 /// User message carrying the term and, when available, its context.
@@ -194,12 +210,21 @@ const ISO_639_1_CODES: [(Lang, &str); 70] = [
 mod tests {
     use super::*;
 
-    /// Builds a request with the given parts.
+    /// Builds a standard-level request with the given parts.
     fn request(term: &str, context: Option<&str>, language: &str) -> DefinitionRequest {
         DefinitionRequest {
             term: term.to_string(),
             context: context.map(str::to_string),
             language: language.to_string(),
+            level: ExplanationLevel::Standard,
+        }
+    }
+
+    /// Same request at the "Plus simple" level.
+    fn simpler_request(term: &str, context: Option<&str>, language: &str) -> DefinitionRequest {
+        DefinitionRequest {
+            level: ExplanationLevel::Simpler,
+            ..request(term, context, language)
         }
     }
 
@@ -236,6 +261,61 @@ Ajoute un exemple court du quotidien si utile. Pas de préambule."
             let prompt = build_system_prompt(invalid);
             assert_eq!(prompt.contains("dans la langue fr."), !expected_valid, "{invalid:?}");
         }
+    }
+
+    // --- Explanation level ---
+
+    #[test]
+    fn standard_level_prompt_is_the_unchanged_system_prompt() {
+        for language in ["fr", "en", "", "zzzz"] {
+            assert_eq!(
+                build_system_prompt_for_level(language, ExplanationLevel::Standard),
+                build_system_prompt(language),
+                "{language:?}"
+            );
+        }
+        assert!(!build_system_prompt("fr").contains(SIMPLER_INSTRUCTION));
+    }
+
+    #[test]
+    fn simpler_level_prompt_is_the_standard_prompt_plus_the_instruction() {
+        assert_eq!(
+            build_system_prompt_for_level("en", ExplanationLevel::Simpler),
+            format!("{} {SIMPLER_INSTRUCTION}", build_system_prompt("en"))
+        );
+    }
+
+    #[test]
+    fn simpler_instruction_is_verbatim() {
+        assert_eq!(
+            SIMPLER_INSTRUCTION,
+            "Cette fois, explique encore plus simplement : une ou deux phrases très courtes, \
+avec les mots les plus courants possible, et un exemple concret de la vie de tous les jours. \
+Aucun jargon, aucun mot technique."
+        );
+    }
+
+    #[test]
+    fn simpler_level_prompt_keeps_the_language_rule() {
+        let prompt = build_system_prompt_for_level(" ES ", ExplanationLevel::Simpler);
+        assert!(prompt.contains("Réponds dans la langue es."));
+        assert!(!prompt.contains(LANGUAGE_PLACEHOLDER));
+    }
+
+    #[test]
+    fn simpler_level_prompt_falls_back_to_french_for_invalid_codes() {
+        for invalid in ["", "fr-FR", "{lang}", "engl"] {
+            let prompt = build_system_prompt_for_level(invalid, ExplanationLevel::Simpler);
+            assert!(prompt.contains("dans la langue fr."), "{invalid:?}");
+            assert!(!prompt.contains(LANGUAGE_PLACEHOLDER), "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn simpler_instruction_appears_exactly_once_at_the_end() {
+        let prompt = build_system_prompt_for_level("fr", ExplanationLevel::Simpler);
+        assert_eq!(prompt.matches(SIMPLER_INSTRUCTION).count(), 1);
+        assert!(prompt.ends_with(SIMPLER_INSTRUCTION));
     }
 
     // --- User message ---
@@ -279,6 +359,32 @@ Ajoute un exemple court du quotidien si utile. Pas de préambule."
         assert_eq!(messages[0].content, build_system_prompt("fr"));
         assert_eq!(messages[1].role, "user");
         assert_eq!(messages[1].content, "Terme : churn\nContexte : Le churn monte.");
+    }
+
+    #[test]
+    fn standard_chat_messages_carry_no_simpler_instruction() {
+        let messages = build_chat_messages(&request("churn", Some("Le churn monte."), "fr"));
+        assert!(!messages[0].content.contains(SIMPLER_INSTRUCTION));
+    }
+
+    #[test]
+    fn simpler_chat_messages_change_only_the_system_prompt() {
+        let standard = build_chat_messages(&request("churn", Some("Le churn monte."), "en"));
+        let simpler = build_chat_messages(&simpler_request("churn", Some("Le churn monte."), "en"));
+        assert_eq!(simpler.len(), 2);
+        assert_eq!(simpler[0].role, "system");
+        assert_eq!(
+            simpler[0].content,
+            build_system_prompt_for_level("en", ExplanationLevel::Simpler)
+        );
+        assert_eq!(simpler[1], standard[1]);
+    }
+
+    #[test]
+    fn simpler_chat_messages_keep_the_no_context_variant() {
+        let messages = build_chat_messages(&simpler_request("churn", None, "fr"));
+        assert!(messages[0].content.ends_with(SIMPLER_INSTRUCTION));
+        assert!(messages[1].content.contains(NO_CONTEXT_INSTRUCTION));
     }
 
     #[test]

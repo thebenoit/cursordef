@@ -13,6 +13,7 @@ export interface BubbleElements {
   text: HTMLElement;
   error: HTMLElement;
   errorActions: HTMLElement;
+  simpler: HTMLButtonElement;
   rateUp: HTMLButtonElement;
   rateDown: HTMLButtonElement;
   copy: HTMLButtonElement;
@@ -37,6 +38,7 @@ export function queryBubbleElements(doc: Document): BubbleElements | null {
     text: findElement(doc, "bubble-text"),
     error: findElement(doc, "bubble-error"),
     errorActions: findElement(doc, "bubble-error-actions"),
+    simpler: findElement<HTMLButtonElement>(doc, "bubble-simpler"),
     rateUp: findElement<HTMLButtonElement>(doc, "bubble-rate-up"),
     rateDown: findElement<HTMLButtonElement>(doc, "bubble-rate-down"),
     copy: findElement<HTMLButtonElement>(doc, "bubble-copy"),
@@ -93,8 +95,9 @@ function createErrorActionButton(action: ErrorActionButton): HTMLButtonElement {
   return button;
 }
 
-/** Rating thumbs (with pressed state) and copy button. */
+/** "Plus simple", rating thumbs (with pressed state) and copy button. */
 function renderFooter(elements: BubbleElements, view: BubbleViewModel): void {
+  elements.simpler.hidden = !view.showSimpler;
   renderToggleButton(elements.rateUp, view.showRating, view.ratedUp);
   renderToggleButton(elements.rateDown, view.showRating, view.ratedDown);
   elements.copy.hidden = !view.showCopy;

@@ -3,6 +3,7 @@
 //   hidden --show--> loading --chunk--> streaming --done--> done
 //      ^               |                   |
 //      |               +------failed-------+--> error --retry--> loading
+//      |                                        done --simpler--> loading (once per lookup)
 //      +------------------- hide (from any phase) ------------------+
 
 import type { BubbleShowPayload, DefinitionEvent, Rating } from "./contract";
@@ -27,6 +28,8 @@ export interface BubbleState {
   rating: Rating;
   /** True briefly after "Copier" succeeded. */
   copied: boolean;
+  /** True once "Plus simple" was requested for this lookup (Rust keeps that level on retry). */
+  simplified: boolean;
 }
 
 export type BubbleAction =
@@ -35,6 +38,8 @@ export type BubbleAction =
   | { type: "hide" }
   | { type: "retry_requested" }
   | { type: "retry_failed" }
+  | { type: "simpler_requested" }
+  | { type: "simpler_failed" }
   | { type: "rated"; rating: Rating }
   | { type: "copied" }
   | { type: "copy_feedback_expired" };
@@ -49,6 +54,7 @@ export const INITIAL_BUBBLE_STATE: BubbleState = {
   captureFailed: false,
   rating: "none",
   copied: false,
+  simplified: false,
 };
 
 /** Applies one action and returns the next state (never mutates the input). */
@@ -64,6 +70,10 @@ export function reduceBubbleState(state: BubbleState, action: BubbleAction): Bub
       return applyRetryRequested(state);
     case "retry_failed":
       return applyFailure(state, presentAiError("Unknown"));
+    case "simpler_requested":
+      return applySimplerRequested(state);
+    case "simpler_failed":
+      return applySimplerFailed(state);
     case "rated":
       return canRate(state) ? { ...state, rating: action.rating } : state;
     case "copied":
@@ -138,6 +148,24 @@ function applyFailure(state: BubbleState, presentation: ErrorPresentation): Bubb
 /** Restarts the current lookup from a clean loading state. */
 function applyRetryRequested(state: BubbleState): BubbleState {
   if (!canRetry(state)) return state;
+  return restartedLoadingState(state);
+}
+
+/** "Plus simple": clears the definition and waits for the simpler one, at most once per lookup. */
+function applySimplerRequested(state: BubbleState): BubbleState {
+  if (!canExplainSimpler(state)) return state;
+  return { ...restartedLoadingState(state), simplified: true };
+}
+
+/** The command was refused: Rust kept the standard level, so the button may come back after a retry. */
+function applySimplerFailed(state: BubbleState): BubbleState {
+  // Only a pending "Plus simple" can fail; anything else is a stale answer.
+  if (!state.simplified || state.phase !== "loading") return state;
+  return applyFailure({ ...state, simplified: false }, presentAiError("Unknown"));
+}
+
+/** Same lookup, fresh attempt: no text, error, rating or copy feedback left over. */
+function restartedLoadingState(state: BubbleState): BubbleState {
   return { ...state, phase: "loading", text: "", error: null, rating: "none", copied: false };
 }
 
@@ -145,6 +173,15 @@ function applyRetryRequested(state: BubbleState): BubbleState {
 export function canRetry(state: BubbleState): boolean {
   if (state.lookupId === null || state.captureFailed) return false;
   return state.phase === "done" || state.phase === "error";
+}
+
+/**
+ * "Plus simple" is offered only under a complete, non-empty AI definition (not while loading,
+ * streaming or on errors), and only once: a second press could not be simpler than the first.
+ */
+export function canExplainSimpler(state: BubbleState): boolean {
+  if (state.lookupId === null || state.captureFailed || state.simplified) return false;
+  return state.phase === "done" && state.text.trim().length > 0;
 }
 
 /** Ratings make sense only for a finished (or interrupted) non-empty definition. */

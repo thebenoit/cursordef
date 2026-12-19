@@ -14,6 +14,11 @@ export function retryLookup(lookupId: number): Promise<void> {
   return invoke<void>("retry_lookup", { lookupId });
 }
 
+/** Asks Rust to re-explain the same lookup in simpler terms (Plus simple). */
+export function explainSimpler(lookupId: number): Promise<void> {
+  return invoke<void>("explain_simpler", { lookupId });
+}
+
 /** Copies the definition text to the clipboard (done in Rust: the bubble has no focus). */
 export function copyText(text: string): Promise<void> {
   return invoke<void>("copy_text", { text });

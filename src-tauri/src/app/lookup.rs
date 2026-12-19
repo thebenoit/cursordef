@@ -1,5 +1,5 @@
 //! Lookup orchestration: shortcut press -> capture -> bubble -> streamed definition,
-//! plus closing (Escape, click outside, ✕, new press) and "Réessayer".
+//! plus closing (Escape, click outside, ✕, new press), "Réessayer" and "Plus simple".
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -15,7 +15,7 @@ use crate::app::lookup_plan::{
     is_silent_capture_error, prepare_definition, show_payload_for_capture_error,
     show_payload_for_definition,
 };
-use crate::app::lookup_registry::ActiveLookup;
+use crate::app::lookup_registry::{ActiveLookup, RetryTicket};
 use crate::app::state::AppState;
 use crate::app::usage_record::{LookupTiming, LookupUsage};
 use crate::domain::{BubbleShowPayload, CaptureError, CapturedSelection, ScreenRect};
@@ -262,11 +262,28 @@ pub fn retry_lookup<R: Runtime>(app: &AppHandle<R>, lookup_id: u64) -> Result<()
         .lookups
         .restart_for_retry(lookup_id, Instant::now())
         .map_err(|error| error.to_string())?;
+    spawn_restarted_stream(app, lookup_id, ticket);
+    Ok(())
+}
+
+/// "Plus simple": streams the same request again at the simpler level (same lookup id).
+/// A new press or a close still cancels it, like any attempt of this lookup.
+pub fn explain_simpler<R: Runtime>(app: &AppHandle<R>, lookup_id: u64) -> Result<(), String> {
+    let ticket = app
+        .state::<AppState>()
+        .lookups
+        .restart_for_simpler(lookup_id, Instant::now())
+        .map_err(|error| error.to_string())?;
+    spawn_restarted_stream(app, lookup_id, ticket);
+    Ok(())
+}
+
+/// Streams a restarted attempt in the background, under its fresh cancellation token.
+fn spawn_restarted_stream<R: Runtime>(app: &AppHandle<R>, lookup_id: u64, ticket: RetryTicket) {
     tauri::async_runtime::spawn(stream_definition_to_bubble(
         app.clone(),
         lookup_id,
         ticket.request,
         ticket.cancel,
     ));
-    Ok(())
 }

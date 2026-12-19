@@ -154,6 +154,12 @@ pub fn retry_lookup<R: Runtime>(app: AppHandle<R>, lookup_id: u64) -> Result<(),
     lookup::retry_lookup(&app, lookup_id)
 }
 
+/// "Plus simple": streams the same lookup again in simpler terms (same lookup id).
+#[tauri::command]
+pub fn explain_simpler<R: Runtime>(app: AppHandle<R>, lookup_id: u64) -> Result<(), String> {
+    lookup::explain_simpler(&app, lookup_id)
+}
+
 /// Copies the definition text to the system clipboard.
 #[tauri::command]
 pub fn copy_text(text: String) -> Result<(), String> {

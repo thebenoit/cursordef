@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   INITIAL_BUBBLE_STATE,
   canCopy,
+  canExplainSimpler,
   canRate,
   canRetry,
   isAwaitingDefinition,
@@ -259,6 +260,123 @@ describe("retry", () => {
   it("shows Erreur inattendue when the retry command fails", () => {
     const state = reduceAll([RETRY, { type: "retry_failed" }], doneState());
     expect(state).toMatchObject({ phase: "error", lookupId: LOOKUP_ID, error: { message: "Erreur inattendue", actions: ["retry"] } });
+  });
+});
+
+describe("simpler", () => {
+  const SIMPLER: BubbleAction = { type: "simpler_requested" };
+  const SIMPLER_FAILED: BubbleAction = { type: "simpler_failed" };
+  const RETRY: BubbleAction = { type: "retry_requested" };
+
+  /** State after "Plus simple" was requested on a finished definition. */
+  function simplerLoadingState(): BubbleState {
+    return reduceBubbleState(doneState(), SIMPLER);
+  }
+
+  // From done: same lookup, clean loading state, flagged as simplified.
+  it("resets a done lookup to loading and marks it simplified", () => {
+    const done = { ...doneState(), rating: "up" as const, copied: true };
+    expect(reduceBubbleState(done, SIMPLER)).toEqual({
+      ...done,
+      phase: "loading",
+      text: "",
+      error: null,
+      rating: "none",
+      copied: false,
+      simplified: true,
+    });
+  });
+
+  // The simpler answer replaces the old text in the same bubble.
+  it("replaces the text with the simpler stream of the same lookup", () => {
+    const state = reduceAll([chunk("Plus "), chunk("simple."), DONE], simplerLoadingState());
+    expect(state).toMatchObject({ phase: "done", text: "Plus simple.", lookupId: LOOKUP_ID, simplified: true });
+  });
+
+  // Events of another lookup do not leak into the simpler answer.
+  it("ignores chunks of another lookup while simplifying", () => {
+    const loading = simplerLoadingState();
+    expect(reduceBubbleState(loading, chunk("autre", LOOKUP_ID + 1))).toBe(loading);
+  });
+
+  // Offered once per lookup: a second request is a no-op.
+  it("is refused once the lookup was simplified", () => {
+    const simplified = reduceAll([chunk("Plus simple."), DONE], simplerLoadingState());
+    expect(canExplainSimpler(simplified)).toBe(false);
+    expect(reduceBubbleState(simplified, SIMPLER)).toBe(simplified);
+  });
+
+  // Refused while a definition is expected, on errors, and when hidden.
+  it.each<[string, () => BubbleState]>([
+    ["loading", () => reduceAll([showAction()])],
+    ["streaming", () => reduceAll([showAction(), chunk("x")])],
+    ["AI error with text", () => reduceAll([showAction(), chunk("x"), definitionAction({ kind: "failed", data: "Timeout" })])],
+    ["empty answer", () => reduceAll([showAction(), DONE])],
+    ["hidden", () => INITIAL_BUBBLE_STATE],
+  ])("is refused while %s", (_label, build) => {
+    const state = build();
+    expect(reduceBubbleState(state, SIMPLER)).toBe(state);
+  });
+
+  // Refused after any capture failure, visible or silent.
+  it.each<CaptureErrorCode>(["SelectionTooLong", "Unreadable", "NothingSelected", { PermissionMissing: "accessibility" }])(
+    "is refused after the capture error %j",
+    (error) => {
+      const state = captureFailedState(error);
+      expect(reduceBubbleState(state, SIMPLER)).toBe(state);
+    },
+  );
+
+  // Defensive: a "done" state without visible text (never produced by the reducer) is refused.
+  it("is refused for a done state with blank text", () => {
+    const blankDone: BubbleState = { ...doneState(), text: "  \n" };
+    expect(canExplainSimpler(blankDone)).toBe(false);
+  });
+
+  // A refused command shows the same error as a failed retry and gives the button back.
+  it("shows Erreur inattendue and clears simplified when the command fails", () => {
+    const state = reduceBubbleState(simplerLoadingState(), SIMPLER_FAILED);
+    expect(state).toMatchObject({
+      phase: "error",
+      lookupId: LOOKUP_ID,
+      simplified: false,
+      error: { message: "Erreur inattendue", actions: ["retry"] },
+    });
+    const retriedThenDone = reduceAll([RETRY, chunk("Encore."), DONE], state);
+    expect(canExplainSimpler(retriedThenDone)).toBe(true);
+  });
+
+  // A stale failure (no pending "Plus simple") changes nothing.
+  it.each<[string, () => BubbleState]>([
+    ["done without simpler", () => doneState()],
+    ["simpler already streaming", () => reduceBubbleState(simplerLoadingState(), chunk("x"))],
+    ["simpler already done", () => reduceAll([chunk("x"), DONE], simplerLoadingState())],
+    ["hidden", () => INITIAL_BUBBLE_STATE],
+  ])("ignores simpler_failed when %s", (_label, build) => {
+    const state = build();
+    expect(reduceBubbleState(state, SIMPLER_FAILED)).toBe(state);
+  });
+
+  // An AI failure of the simpler stream keeps the flag: "Réessayer" retries the simpler level.
+  it("keeps simplified through an AI failure and its retry", () => {
+    const failed = reduceAll([chunk("x"), definitionAction({ kind: "failed", data: "StreamInterrupted" })], simplerLoadingState());
+    expect(failed).toMatchObject({ phase: "error", simplified: true });
+    const retried = reduceAll([RETRY, chunk("Encore."), DONE], failed);
+    expect(retried).toMatchObject({ phase: "done", simplified: true });
+    expect(canExplainSimpler(retried)).toBe(false);
+  });
+
+  // A new lookup or a hide starts over at the standard level.
+  it("resets simplified on show and hide", () => {
+    const simplified = simplerLoadingState();
+    expect(reduceBubbleState(simplified, showAction({ lookup_id: LOOKUP_ID + 1 })).simplified).toBe(false);
+    expect(reduceBubbleState(simplified, { type: "hide" }).simplified).toBe(false);
+  });
+
+  // Ratings and copy follow the simpler answer like any other.
+  it("allows rating and copying the simpler answer", () => {
+    const simplified = reduceAll([chunk("Simple."), DONE], simplerLoadingState());
+    expect([canRate(simplified), canCopy(simplified), canRetry(simplified)]).toEqual([true, true, true]);
   });
 });
 

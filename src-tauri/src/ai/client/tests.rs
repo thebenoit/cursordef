@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::ai::provider::deepseek_provider_config;
+use crate::domain::ExplanationLevel;
 use fake_server::{ScriptedResponse, serve_once, sse_response, status_response};
 
 /// Request used by most tests.
@@ -11,6 +12,7 @@ fn sample_request() -> DefinitionRequest {
         term: "churn".to_string(),
         context: Some("Notre churn a doublé ce trimestre.".to_string()),
         language: "fr".to_string(),
+        level: ExplanationLevel::Standard,
     }
 }
 
@@ -80,6 +82,17 @@ fn request_body_disables_thinking_when_required() {
     let quirks = ProviderQuirks { disable_thinking: true };
     let body = build_chat_request_body("deepseek-flash", &sample_request(), quirks);
     assert_eq!(body["thinking"], json!({"type": "disabled"}));
+}
+
+#[test]
+fn request_body_sends_the_simpler_prompt_for_the_simpler_level() {
+    let request = DefinitionRequest {
+        level: ExplanationLevel::Simpler,
+        ..sample_request()
+    };
+    let body = build_chat_request_body("m", &request, ProviderQuirks::default());
+    let system = body["messages"][0]["content"].as_str().unwrap_or_default();
+    assert!(system.ends_with(crate::ai::prompt::SIMPLER_INSTRUCTION));
 }
 
 #[test]
