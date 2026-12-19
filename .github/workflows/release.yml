@@ -47,12 +47,38 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
+      # A stable signing identity keeps macOS privacy grants (Accessibility) across updates;
+      # codesign only accepts the self-signed certificate once it is trusted for code signing.
+      - name: Import and trust the self-signed signing certificate (macOS)
+        if: matrix.platform == 'macos-latest'
+        env:
+          CODESIGN_P12_BASE64: ${{ secrets.CURSORDEF_CODESIGN_P12 }}
+          CODESIGN_P12_PASSWORD: ${{ secrets.CURSORDEF_CODESIGN_PASSWORD }}
+          CODESIGN_CERT_PEM: ${{ secrets.CURSORDEF_CODESIGN_CERT }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/cursordef-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          echo "$CODESIGN_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/codesign.p12"
+          printf '%s\n' "$CODESIGN_CERT_PEM" > "$RUNNER_TEMP/codesign.crt"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/codesign.p12" -k "$KEYCHAIN" -P "$CODESIGN_P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          sudo security authorizationdb write com.apple.trust-settings.admin allow
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/codesign.crt"
+          rm -f "$RUNNER_TEMP/codesign.p12"
+          security find-identity -v -p codesigning
+          security find-identity -v -p codesigning | grep -q "cursordef Self-Signed"
+
       - name: Build and upload Tauri release bundles
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CURSORDEF_DEFAULT_API_KEY: ${{ secrets.CURSORDEF_DEFAULT_API_KEY }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          APPLE_SIGNING_IDENTITY: ${{ matrix.platform == 'macos-latest' && 'cursordef Self-Signed' || '' }}
         with:
           tagName: v__VERSION__
           releaseName: 'cursordef v__VERSION__'
