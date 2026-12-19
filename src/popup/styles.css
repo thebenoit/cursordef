@@ -1,0 +1,205 @@
+/* Bubble styles: one card filling the transparent 380x180 window, light/dark themes. */
+
+/* Theme tokens (light by default). */
+:root {
+  --bubble-bg: #ffffff;
+  --bubble-fg: #1c1c1e;
+  --bubble-muted: #6e6e73;
+  --bubble-border: rgba(0, 0, 0, 0.12);
+  --bubble-badge-bg: #fff4d6;
+  --bubble-badge-fg: #7a5500;
+  --bubble-error: #b3261e;
+  --bubble-button-bg: #f2f2f7;
+  --bubble-button-hover: #e5e5ea;
+  --bubble-pressed: #d6e4ff;
+  color-scheme: light dark;
+}
+
+/* Dark theme follows the OS setting. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bubble-bg: #1f1f22;
+    --bubble-fg: #f2f2f7;
+    --bubble-muted: #a1a1a6;
+    --bubble-border: rgba(255, 255, 255, 0.14);
+    --bubble-badge-bg: #4a3a12;
+    --bubble-badge-fg: #ffd98a;
+    --bubble-error: #ff8a80;
+    --bubble-button-bg: #2c2c30;
+    --bubble-button-hover: #3a3a3f;
+    --bubble-pressed: #22365c;
+  }
+}
+
+/* Transparent page: only the card is visible. */
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  color: var(--bubble-fg);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Card: fills the window, never wider than 380px, body scrolls when the text is long. */
+.bubble {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  max-width: 380px;
+  height: 100%;
+  padding: 10px 12px;
+  background: var(--bubble-bg);
+  border: 1px solid var(--bubble-border);
+  border-radius: 10px;
+}
+
+/* The `hidden` attribute must win over `display: flex`. */
+[hidden] {
+  display: none !important;
+}
+
+/* Header: term, badge, close button on one line. */
+.bubble__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* Term title: one line, ellipsis when too long. */
+.bubble__term {
+  flex: 1 1 auto;
+  margin: 0;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* "sans contexte" marker: small, visible pill. */
+.bubble__badge {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--bubble-badge-bg);
+  color: var(--bubble-badge-fg);
+}
+
+/* Close button pinned to the right. */
+.bubble__close {
+  flex: none;
+  margin-left: auto;
+  border: none;
+  background: transparent;
+  color: var(--bubble-muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+/* Scrollable body for long definitions. */
+.bubble__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* Streamed text keeps the AI's line breaks; selectable so the user can copy part of it. */
+.bubble__text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* Loading line with a gentle pulse. */
+.bubble__loading {
+  margin: 0;
+  color: var(--bubble-muted);
+  animation: bubble-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes bubble-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* Disable the pulse for users who asked for reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  .bubble__loading {
+    animation: none;
+  }
+}
+
+/* Error message (shown under any text already received). */
+.bubble__error {
+  margin: 6px 0 0;
+  color: var(--bubble-error);
+  font-weight: 500;
+}
+
+/* Error buttons and footer share the same row layout. */
+.bubble__actions,
+.bubble__footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bubble__actions {
+  margin-top: 8px;
+}
+
+/* Footer stays at the bottom, aligned right. */
+.bubble__footer {
+  flex: none;
+  justify-content: flex-end;
+}
+
+/* Text and icon buttons. */
+.bubble__button,
+.bubble__icon-button {
+  border: 1px solid var(--bubble-border);
+  border-radius: 6px;
+  background: var(--bubble-button-bg);
+  color: var(--bubble-fg);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.bubble__button {
+  padding: 3px 10px;
+}
+
+.bubble__icon-button {
+  padding: 2px 7px;
+}
+
+.bubble__button:hover,
+.bubble__icon-button:hover {
+  background: var(--bubble-button-hover);
+}
+
+/* Selected rating. */
+.bubble__icon-button.is-pressed {
+  background: var(--bubble-pressed);
+  border-color: transparent;
+}
+
+/* No focus ring: the window is mouse-only and never focused. */
+button:focus {
+  outline: none;
+}

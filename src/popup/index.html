@@ -4,10 +4,33 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>cursordef</title>
-    <!-- Lane C — bubble UI -->
+    <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <div id="app"></div>
+    <!-- Bubble card: mouse-only, every control has tabindex="-1" (the window never takes focus). -->
+    <main id="bubble" class="bubble" hidden aria-live="polite">
+      <!-- Header: selected term, "sans contexte" marker, close button. -->
+      <header class="bubble__header">
+        <h1 id="bubble-term" class="bubble__term"></h1>
+        <span id="bubble-no-context" class="bubble__badge" hidden>sans contexte</span>
+        <button id="bubble-close" class="bubble__close" type="button" tabindex="-1" aria-label="Fermer" title="Fermer">×</button>
+      </header>
+
+      <!-- Body: loading indicator, streamed definition, error message and its buttons. -->
+      <section class="bubble__body">
+        <p id="bubble-loading" class="bubble__loading" hidden>Recherche de la définition…</p>
+        <p id="bubble-text" class="bubble__text"></p>
+        <p id="bubble-error" class="bubble__error" role="alert" hidden></p>
+        <div id="bubble-error-actions" class="bubble__actions"></div>
+      </section>
+
+      <!-- Footer: rating and copy. -->
+      <footer class="bubble__footer">
+        <button id="bubble-rate-up" class="bubble__icon-button" type="button" tabindex="-1" aria-pressed="false" title="Utile" hidden>👍</button>
+        <button id="bubble-rate-down" class="bubble__icon-button" type="button" tabindex="-1" aria-pressed="false" title="Pas utile" hidden>👎</button>
+        <button id="bubble-copy" class="bubble__button" type="button" tabindex="-1" hidden>Copier</button>
+      </footer>
+    </main>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>
