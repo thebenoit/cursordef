@@ -3,6 +3,7 @@
 use tauri::{App, AppHandle, Manager, Runtime};
 
 use crate::app::clock::unix_now_ms;
+use crate::app::feature_flags::{FeatureFlagStore, spawn_background_flags_refresh};
 use crate::app::log::log_warning;
 use crate::app::lookup::on_lookup_shortcut;
 use crate::app::onboarding_resume::open_onboarding_at_startup_if_needed;
@@ -22,12 +23,18 @@ pub fn initialize_app<R: Runtime>(app: &mut App<R>) -> Result<(), Box<dyn std::e
     hide_dock_icon(app);
     let handle = app.handle().clone();
     prepare_bubble_or_log(&handle);
-    let usage_log = open_pruned_usage_log(&handle)?;
-    app.manage(AppState::new(usage_log));
+    let app_data_dir = handle.path().app_data_dir()?;
+    let usage_log = open_pruned_usage_log(&app_data_dir);
+    let feature_flags = FeatureFlagStore::load_from_dir(&app_data_dir);
+    let auto_update_enabled = feature_flags.snapshot().auto_update_enabled;
+    app.manage(AppState::new(usage_log, feature_flags));
+    spawn_background_flags_refresh(&handle);
     build_tray_or_log(&handle);
     register_shortcut_or_warn(&handle);
     open_onboarding_at_startup_if_needed(&handle);
-    spawn_background_update_check(&handle);
+    if auto_update_enabled {
+        spawn_background_update_check(&handle);
+    }
     Ok(())
 }
 
@@ -49,12 +56,12 @@ fn prepare_bubble_or_log<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// Opens the usage log in the app data folder and drops entries past the retention period.
-fn open_pruned_usage_log<R: Runtime>(app: &AppHandle<R>) -> Result<UsageLog, tauri::Error> {
-    let usage_log = UsageLog::new(app.path().app_data_dir()?);
+fn open_pruned_usage_log(app_data_dir: &std::path::Path) -> UsageLog {
+    let usage_log = UsageLog::new(app_data_dir.to_path_buf());
     if let Err(error) = usage_log.prune_older_than(DEFAULT_RETENTION_DAYS, unix_now_ms()) {
         log_warning(&error.to_string());
     }
-    Ok(usage_log)
+    usage_log
 }
 
 /// Creates the tray icon; without it the app still answers the shortcut.

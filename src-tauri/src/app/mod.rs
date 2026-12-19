@@ -12,6 +12,7 @@ pub mod clipboard;
 pub mod clock;
 pub mod commands;
 pub mod definition_stream;
+pub mod feature_flags;
 pub mod log;
 pub mod lookup;
 pub mod lookup_plan;

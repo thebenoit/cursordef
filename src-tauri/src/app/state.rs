@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::ai::client::DefinitionClient;
 use crate::ai::provider::deepseek_provider_config;
+use crate::app::feature_flags::FeatureFlagStore;
 use crate::app::lookup_registry::LookupRegistry;
 use crate::capture::platform_capture;
 use crate::domain::{AiError, SelectionCapture};
@@ -25,11 +26,13 @@ pub struct AppState {
     pub definition_client: Result<DefinitionClient, AiError>,
     /// Local JSONL usage log in the app data folder.
     pub usage_log: UsageLog,
+    /// Remote-backed feature flags with local cache and safe defaults.
+    pub feature_flags: FeatureFlagStore,
 }
 
 impl AppState {
-    /// Builds the state with the platform capture and the default DeepSeek provider.
-    pub fn new(usage_log: UsageLog) -> Self {
+    /// Builds the state with the platform capture, default DeepSeek provider and feature flags.
+    pub fn new(usage_log: UsageLog, feature_flags: FeatureFlagStore) -> Self {
         Self {
             paused: AtomicBool::new(false),
             lookups: LookupRegistry::default(),
@@ -37,6 +40,7 @@ impl AppState {
             capture_lock: Arc::new(Mutex::new(())),
             definition_client: DefinitionClient::new(deepseek_provider_config()),
             usage_log,
+            feature_flags,
         }
     }
 

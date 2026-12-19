@@ -56,6 +56,25 @@ export function getShortcutLabel(): Promise<string> {
   return invoke<string>("get_shortcut_label");
 }
 
+/** Remote-backed feature flags reported by Rust. */
+export interface FeatureFlags {
+  schemaVersion: number;
+  ocrFallbackEnabled: boolean;
+  autoUpdateEnabled: boolean;
+  onboarding: {
+    showScreenRecording: boolean;
+    requireScreenRecording: boolean;
+  };
+  announcement: {
+    text: string | null;
+  };
+}
+
+/** Fetches the active feature flags (cached/remote/default). */
+export function getFeatureFlags(): Promise<FeatureFlags> {
+  return invoke<FeatureFlags>("get_feature_flags");
+}
+
 /** Hides this window (needs the `core:window:allow-hide` capability). */
 export function hideOnboardingWindow(): Promise<void> {
   return getCurrentWindow().hide();

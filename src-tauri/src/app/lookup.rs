@@ -59,6 +59,19 @@ pub fn on_lookup_shortcut<R: Runtime>(app: &AppHandle<R>) {
 
 /// Captures the selection, then shows either the capture error or the definition.
 async fn run_lookup<R: Runtime>(app: AppHandle<R>, start: LookupStart) {
+    // Remote kill switch: skip capture and AI calls when enabled.
+    if let Some(message) = app
+        .state::<AppState>()
+        .feature_flags
+        .snapshot()
+        .active_kill_switch_message()
+    {
+        log_warning(&format!("lookup ignoré (kill switch actif) : {message}"));
+        app.state::<AppState>()
+            .lookups
+            .take_active(Some(start.lookup_id));
+        return;
+    }
     let Some(capture_result) = capture_selection_off_thread(&app, start.cancel.clone()).await
     else {
         return;

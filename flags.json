@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "ocrFallbackEnabled": true,
+  "autoUpdateEnabled": true,
+  "onboarding": {
+    "showScreenRecording": true,
+    "requireScreenRecording": false
+  },
+  "ai": {
+    "model": null,
+    "baseUrl": null,
+    "temperature": null,
+    "maxTokens": null,
+    "systemPromptOverride": null
+  },
+  "killSwitch": {
+    "enabled": false,
+    "message": null
+  },
+  "announcement": {
+    "text": null
+  }
+}

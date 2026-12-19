@@ -41,6 +41,7 @@ pub fn run() {
             commands::forget_screen_recording_request,
             commands::open_privacy_settings,
             commands::get_shortcut_label,
+            commands::get_feature_flags,
             commands::rate_definition,
             commands::retry_lookup,
             commands::copy_text,

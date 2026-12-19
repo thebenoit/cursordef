@@ -4,6 +4,7 @@
 use tauri::{AppHandle, Manager, Runtime, State};
 
 use crate::app::clipboard::copy_text_to_clipboard;
+use crate::app::feature_flags::FeatureFlags;
 use crate::app::lookup;
 use crate::app::onboarding_resume::{OnboardingResumeState, OnboardingStartStep};
 use crate::app::onboarding_window::show_onboarding_window;
@@ -124,6 +125,12 @@ pub async fn open_privacy_settings(kind: String) -> Result<(), String> {
 #[tauri::command]
 pub fn get_shortcut_label() -> String {
     default_shortcut_label()
+}
+
+/// Returns the currently active remote/cached feature flags.
+#[tauri::command]
+pub fn get_feature_flags<R: Runtime>(app: AppHandle<R>) -> FeatureFlags {
+    app.state::<AppState>().feature_flags.snapshot()
 }
 
 // --- Bubble ---
