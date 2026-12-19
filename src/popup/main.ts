@@ -5,12 +5,15 @@ import { listen } from "@tauri-apps/api/event";
 import {
   INITIAL_BUBBLE_STATE,
   canCopy,
-  canRate,
   canRetry,
-  nextRating,
+  isForCurrentLookup,
+  planRatingSubmission,
   reduceBubbleState,
+  shouldCloseAfterRating,
   type BubbleAction,
   type BubbleState,
+  type RatingSubmission,
+  type ThumbRating,
 } from "./bubbleState";
 import * as commands from "./commands";
 import {
@@ -83,15 +86,26 @@ async function listenToRustEvents(): Promise<void> {
 
 // --- User actions ---
 
-/** Toggles 👍/👎 and records it; the state changes only once Rust accepted the rating. */
-async function rateCurrentDefinition(clicked: "up" | "down"): Promise<void> {
-  if (!canRate(state) || state.lookupId === null) return;
-  const lookupId = state.lookupId;
-  const rating = nextRating(state.rating, clicked);
+/** Lookup whose rating was already sent; blocks a double click from rating/closing twice. */
+let submittedRatingLookupId: number | null = null;
+
+/** 👍/👎: records the clicked rating, then closes the bubble (even if recording failed). */
+async function rateCurrentDefinition(clicked: ThumbRating): Promise<void> {
+  const submission = planRatingSubmission(state, clicked, submittedRatingLookupId);
+  if (submission === null) return;
+  submittedRatingLookupId = submission.lookupId;
+  // Rating first: close_bubble writes the usage log line that includes it.
+  await recordRating(submission);
+  // Never close a newer lookup that replaced this one while awaiting.
+  if (shouldCloseAfterRating(state, submission.lookupId)) closeBubbleWindow();
+}
+
+/** Sends the rating to Rust; a failure is only logged since the user still wants to dismiss. */
+async function recordRating({ lookupId, rating }: RatingSubmission): Promise<void> {
   try {
     await commands.rateDefinition(lookupId, rating);
     // Ignore the answer if another lookup replaced this one meanwhile.
-    if (state.lookupId === lookupId) dispatch({ type: "rated", rating });
+    if (isForCurrentLookup(state, lookupId)) dispatch({ type: "rated", rating });
   } catch (error) {
     logCommandFailure("rate_definition", error);
   }
