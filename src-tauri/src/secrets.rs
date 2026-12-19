@@ -74,24 +74,51 @@ impl SecretStore for OsKeychainStore {
     }
 }
 
+/// Compile-time default API key injected via `CURSORDEF_DEFAULT_API_KEY`, if any.
+/// Never committed to git; set locally or in CI secrets for bundled builds.
+pub fn bundled_default_api_key() -> Option<String> {
+    option_env!("CURSORDEF_DEFAULT_API_KEY").and_then(|raw| normalize_api_key(raw).ok())
+}
+
+/// True when this build includes a valid bundled default API key.
+pub fn has_bundled_default_api_key() -> bool {
+    bundled_default_api_key().is_some()
+}
+
 /// Validates then stores the key in the OS keychain (surrounding spaces are trimmed).
 pub fn save_api_key(raw_key: &str) -> Result<(), SecretsError> {
     save_api_key_in(&OsKeychainStore, raw_key)
 }
 
-/// Reads the key from the OS keychain; `Ok(None)` when no key was saved.
+/// Reads the effective API key: user's keychain key first, else the bundled default key.
 pub fn load_api_key() -> Result<Option<String>, SecretsError> {
-    load_api_key_from(&OsKeychainStore)
+    resolve_api_key_from(&OsKeychainStore, option_env!("CURSORDEF_DEFAULT_API_KEY"))
 }
 
-/// Removes the key from the OS keychain; succeeds when there was none.
+/// Removes the user's key from the OS keychain; succeeds when there was none.
 pub fn delete_api_key() -> Result<(), SecretsError> {
     delete_api_key_from(&OsKeychainStore)
 }
 
-/// True when a key is saved (keychain errors count as "no key").
+/// True when the user has saved their own key in the OS keychain.
+pub fn has_user_api_key() -> bool {
+    matches!(load_api_key_from(&OsKeychainStore), Ok(Some(_)))
+}
+
+/// True when an effective key is available (user's keychain key or bundled default).
 pub fn has_api_key() -> bool {
     matches!(load_api_key(), Ok(Some(_)))
+}
+
+/// Resolves the effective key against any store: user key takes priority over `bundled_default`.
+pub fn resolve_api_key_from(
+    store: &dyn SecretStore,
+    bundled_default: Option<&str>,
+) -> Result<Option<String>, SecretsError> {
+    if let Some(user_key) = load_api_key_from(store)? {
+        return Ok(Some(user_key));
+    }
+    Ok(bundled_default.and_then(|raw| normalize_api_key(raw).ok()))
 }
 
 /// `save_api_key` against any store.
@@ -154,13 +181,14 @@ fn map_keyring_error(error: keyring::Error) -> SecretsError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
-    /// In-memory store with optional forced failures.
+    /// In-memory store with optional forced failures, counting every read attempt.
     #[derive(Default)]
     struct FakeStore {
         secret: RefCell<Option<String>>,
         fail_with: RefCell<Option<fn() -> keyring::Error>>,
+        reads: Cell<usize>,
     }
 
     impl FakeStore {
@@ -195,6 +223,8 @@ mod tests {
         }
 
         fn read_secret(&self) -> Result<String, keyring::Error> {
+            // Count the attempt before any failure so error-path reads are visible too.
+            self.reads.set(self.reads.get() + 1);
             self.forced_failure()?;
             self.secret.borrow().clone().ok_or(keyring::Error::NoEntry)
         }
@@ -344,5 +374,76 @@ mod tests {
     fn keychain_identifiers_match_the_contract() {
         assert_eq!(KEYCHAIN_SERVICE, "com.cursordef.app");
         assert_eq!(KEYCHAIN_ACCOUNT, "ai-provider");
+    }
+
+    // --- Keychain read cache (reproduces repeated macOS keychain prompts) ---
+
+    /// Every definition request used to re-read the keychain, so macOS re-prompted each time.
+    #[test]
+    fn repeated_loads_hit_the_keychain_only_once() {
+        let cached = CachingSecretStore::new(FakeStore::holding("sk-abc"));
+        assert_eq!(load_api_key_from(&cached), Ok(Some("sk-abc".to_string())));
+        assert_eq!(load_api_key_from(&cached), Ok(Some("sk-abc".to_string())));
+        assert_eq!(load_api_key_from(&cached), Ok(Some("sk-abc".to_string())));
+        assert_eq!(cached.inner.reads.get(), 1);
+    }
+
+    /// A missing key is a valid answer too, so its absence is cached as well.
+    #[test]
+    fn missing_key_is_cached_as_absent() {
+        let cached = CachingSecretStore::new(FakeStore::default());
+        assert_eq!(load_api_key_from(&cached), Ok(None));
+        assert_eq!(load_api_key_from(&cached), Ok(None));
+        assert_eq!(cached.inner.reads.get(), 1);
+    }
+
+    /// Saving or deleting must invalidate the cached value so the next load is fresh.
+    #[test]
+    fn save_and_delete_invalidate_the_cache() {
+        let cached = CachingSecretStore::new(FakeStore::default());
+        assert_eq!(load_api_key_from(&cached), Ok(None));
+        assert_eq!(save_api_key_in(&cached, "sk-new"), Ok(()));
+        assert_eq!(load_api_key_from(&cached), Ok(Some("sk-new".to_string())));
+        assert_eq!(delete_api_key_from(&cached), Ok(()));
+        assert_eq!(load_api_key_from(&cached), Ok(None));
+    }
+
+    /// Transient keychain failures must not be cached, otherwise a locked keychain stays broken.
+    #[test]
+    fn keychain_errors_are_not_cached() {
+        let cached = CachingSecretStore::new(FakeStore::failing(|| {
+            keyring::Error::NoStorageAccess("locked".into())
+        }));
+        assert_eq!(load_api_key_from(&cached), Err(SecretsError::AccessDenied));
+        assert_eq!(load_api_key_from(&cached), Err(SecretsError::AccessDenied));
+        assert_eq!(cached.inner.reads.get(), 2);
+    }
+
+    // --- Default bundled key fallback ---
+
+    #[test]
+    fn resolve_uses_bundled_default_when_user_has_no_key() {
+        let store = FakeStore::default();
+        assert_eq!(
+            resolve_api_key_from(&store, Some("  sk-default-123  ")),
+            Ok(Some("sk-default-123".to_string()))
+        );
+    }
+
+    #[test]
+    fn resolve_prefers_user_key_over_bundled_default() {
+        let store = FakeStore::holding("sk-user-own");
+        assert_eq!(
+            resolve_api_key_from(&store, Some("sk-default-123")),
+            Ok(Some("sk-user-own".to_string()))
+        );
+    }
+
+    #[test]
+    fn resolve_ignores_blank_or_malformed_bundled_default() {
+        let store = FakeStore::default();
+        assert_eq!(resolve_api_key_from(&store, Some("   ")), Ok(None));
+        assert_eq!(resolve_api_key_from(&store, Some("sk bad")), Ok(None));
+        assert_eq!(resolve_api_key_from(&store, None), Ok(None));
     }
 }

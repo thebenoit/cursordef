@@ -19,6 +19,16 @@ use crate::triggers::hotkey::default_shortcut_label;
 
 // --- Onboarding ---
 
+/// Status of API key availability for the onboarding/settings UI.
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiKeyStatus {
+    /// True when the user saved their own key in the OS keychain.
+    pub has_user_key: bool,
+    /// True when this build includes a bundled default key.
+    pub has_default_key: bool,
+}
+
 /// Stores the API key in the OS keychain (blocking call kept off the main thread).
 #[tauri::command]
 pub async fn save_api_key(key: String) -> Result<(), String> {
@@ -29,7 +39,29 @@ pub async fn save_api_key(key: String) -> Result<(), String> {
     }
 }
 
-/// True when a key is stored on this machine.
+/// Removes the user's own API key from the OS keychain (falls back to bundled default if any).
+#[tauri::command]
+pub async fn delete_api_key() -> Result<(), String> {
+    let deleted = tauri::async_runtime::spawn_blocking(secrets::delete_api_key).await;
+    match deleted {
+        Ok(result) => result.map_err(|error| error.to_string()),
+        Err(error) => Err(format!("Suppression de la clé interrompue ({error}).")),
+    }
+}
+
+/// Returns whether a user key and/or bundled default key is available.
+#[tauri::command]
+pub async fn get_api_key_status() -> ApiKeyStatus {
+    let has_user_key = tauri::async_runtime::spawn_blocking(secrets::has_user_api_key)
+        .await
+        .unwrap_or(false);
+    ApiKeyStatus {
+        has_user_key,
+        has_default_key: secrets::has_bundled_default_api_key(),
+    }
+}
+
+/// True when an effective key is available (user key or bundled default).
 #[tauri::command]
 pub async fn has_api_key() -> bool {
     tauri::async_runtime::spawn_blocking(secrets::has_api_key)

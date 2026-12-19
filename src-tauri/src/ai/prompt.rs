@@ -7,7 +7,7 @@ use whatlang::Lang;
 use crate::domain::{DefinitionRequest, MAX_CONTEXT_CHARS};
 
 /// System prompt v1, verbatim from the design ("Prompt" section); `{lang}` is replaced.
-pub const SYSTEM_PROMPT_TEMPLATE: &str = "Tu expliques des termes à un entrepreneur pressé. \
+pub const SYSTEM_PROMPT_TEMPLATE: &str = "Tu expliques des termes à un lecteur pressé. \
 Réponds dans la langue {lang}. Donne la définition du terme tel qu'utilisé dans ce contexte, \
 en 1–3 phrases simples, puis un exemple court si utile. Pas de préambule.";
 
@@ -18,8 +18,9 @@ pub const LANGUAGE_PLACEHOLDER: &str = "{lang}";
 pub const FALLBACK_LANGUAGE: &str = "fr";
 
 /// Instruction sent instead of the context when none could be captured.
-pub const NO_CONTEXT_INSTRUCTION: &str = "Donne le sens le plus courant de ce terme dans le monde \
-des affaires. Ne parle pas de contexte dans ta réponse.";
+/// Deliberately domain-neutral: no business or any other field is assumed.
+pub const NO_CONTEXT_INSTRUCTION: &str = "Donne le sens le plus courant de ce terme, \
+sans supposer de domaine particulier. Ne parle pas de contexte dans ta réponse.";
 
 /// Below this many letters, language detection is considered meaningless.
 const MIN_DETECTION_LETTERS: usize = 15;
@@ -206,7 +207,7 @@ mod tests {
     fn system_prompt_is_verbatim_with_language_filled() {
         assert_eq!(
             build_system_prompt("en"),
-            "Tu expliques des termes à un entrepreneur pressé. Réponds dans la langue en. \
+            "Tu expliques des termes à un lecteur pressé. Réponds dans la langue en. \
 Donne la définition du terme tel qu'utilisé dans ce contexte, en 1–3 phrases simples, \
 puis un exemple court si utile. Pas de préambule."
         );
@@ -244,11 +245,12 @@ puis un exemple court si utile. Pas de préambule."
     }
 
     #[test]
-    fn user_message_without_context_asks_for_business_meaning() {
+    fn user_message_without_context_asks_for_domain_neutral_meaning() {
         let message = build_user_message("churn", None);
         assert_eq!(message, format!("Terme : churn\n{NO_CONTEXT_INSTRUCTION}"));
         assert!(message.contains("sens le plus courant"));
-        assert!(message.contains("affaires"));
+        assert!(message.contains("sans supposer de domaine particulier"));
+        assert!(!message.contains("affaires"));
         assert!(!message.contains("Contexte :"));
     }
 

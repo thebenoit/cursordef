@@ -24,4 +24,5 @@ pub mod screen_recording_marker;
 pub mod setup;
 pub mod state;
 pub mod tray_actions;
+pub mod updater;
 pub mod usage_record;

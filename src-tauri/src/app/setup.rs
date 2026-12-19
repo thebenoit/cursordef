@@ -9,6 +9,7 @@ use crate::app::onboarding_resume::open_onboarding_at_startup_if_needed;
 use crate::app::onboarding_window::show_onboarding_window_or_log;
 use crate::app::state::AppState;
 use crate::app::tray_actions::tray_actions;
+use crate::app::updater::spawn_background_update_check;
 use crate::bubble_window::prepare_bubble_window;
 use crate::tray::build_tray;
 use crate::triggers::hotkey::{DEFAULT_LOOKUP_SHORTCUT, register_lookup_shortcut};
@@ -26,6 +27,7 @@ pub fn initialize_app<R: Runtime>(app: &mut App<R>) -> Result<(), Box<dyn std::e
     build_tray_or_log(&handle);
     register_shortcut_or_warn(&handle);
     open_onboarding_at_startup_if_needed(&handle);
+    spawn_background_update_check(&handle);
     Ok(())
 }
 

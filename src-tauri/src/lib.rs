@@ -26,10 +26,13 @@ pub fn run() {
     }));
     with_platform_plugins(builder)
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         // Managed before `setup`: the onboarding page may ask for its start step right away.
         .manage(OnboardingResumeState::default())
         .invoke_handler(tauri::generate_handler![
             commands::save_api_key,
+            commands::delete_api_key,
+            commands::get_api_key_status,
             commands::has_api_key,
             commands::get_permission_status,
             commands::request_accessibility_permission,
