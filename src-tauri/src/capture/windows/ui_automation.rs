@@ -107,11 +107,11 @@ fn first_selection_range(element: &IUIAutomationElement) -> Option<IUIAutomation
     unsafe { ranges.GetElement(0) }.ok()
 }
 
-/// Text of a range, bounded to `max_length` UTF-16 units.
+/// Text of a range, bounded to `max_length` UTF-16 units (lone surrogates become U+FFFD).
 fn range_text(range: &IUIAutomationTextRange, max_length: i32) -> Option<String> {
     // SAFETY: valid range.
     let text = unsafe { range.GetText(max_length) }.ok()?;
-    Some(text.to_string())
+    Some(text.display().to_string())
 }
 
 /// Sentence containing the selection: offsets are measured inside the enclosing paragraph

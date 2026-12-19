@@ -1,10 +1,14 @@
 //! Lane A — context fallback: screenshot of the selection area + OS text recognition
 //! (Vision / Windows.Media.Ocr). Only the matched sentence leaves this module, never the image.
 //!
-//! The pure matcher (`extract_sentence_from_ocr_lines`) and the timeout runner are complete.
-//! The native recognizers are STUBS for now (see `platform_text_recognizer`): the design only
-//! enables OCR if the context probe retains it, and they report `OcrError::Unavailable`.
+//! Pure parts (sentence matcher, line ordering, regions, timeout runner) are compiled on every
+//! OS. Native recognizers: `ocr/macos_vision.rs` (Vision) and `capture/windows/screen_ocr.rs`
+//! (Windows.Media.Ocr); other systems get `UnavailableTextRecognizer`.
 
+#[cfg(target_os = "macos")]
+mod macos_vision;
+
+use std::cmp::Ordering;
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread;
@@ -88,11 +92,11 @@ pub fn recognize_lines_with_timeout(
 }
 
 /// Region captured when the OS does not expose the selection rect: a band centered on the
-/// cursor, kept at non-negative coordinates.
+/// cursor. Negative coordinates are kept: displays left of / above the main one use them.
 pub fn band_around_cursor(cursor_x: f64, cursor_y: f64) -> ScreenRect {
     ScreenRect {
-        x: (cursor_x - CURSOR_BAND_WIDTH / 2.0).max(0.0),
-        y: (cursor_y - CURSOR_BAND_HEIGHT / 2.0).max(0.0),
+        x: cursor_x - CURSOR_BAND_WIDTH / 2.0,
+        y: cursor_y - CURSOR_BAND_HEIGHT / 2.0,
         width: CURSOR_BAND_WIDTH,
         height: CURSOR_BAND_HEIGHT,
     }
@@ -100,16 +104,64 @@ pub fn band_around_cursor(cursor_x: f64, cursor_y: f64) -> ScreenRect {
 
 /// Region captured around a known selection rect: widened to whole lines of text on
 /// both sides and one line above/below, so the full sentence is likely visible.
+/// Negative coordinates are kept (secondary displays).
 pub fn region_around_selection(selection: ScreenRect) -> ScreenRect {
     let line_height = selection.height.max(1.0);
     let center_x = selection.x + selection.width / 2.0;
     let width = (selection.width + CURSOR_BAND_WIDTH).max(CURSOR_BAND_WIDTH);
     ScreenRect {
-        x: (center_x - width / 2.0).max(0.0),
-        y: (selection.y - line_height).max(0.0),
+        x: center_x - width / 2.0,
+        y: selection.y - line_height,
         width,
         height: line_height * 3.0,
     }
+}
+
+/// True when a region can be screenshotted: finite coordinates and a positive area.
+pub fn is_capturable_region(region: &ScreenRect) -> bool {
+    [region.x, region.y, region.width, region.height].iter().all(|value| value.is_finite())
+        && region.width > 0.0
+        && region.height > 0.0
+}
+
+/// `Err(RecognitionFailed)` for a region that cannot be screenshotted.
+pub fn ensure_capturable_region(region: &ScreenRect) -> Result<(), OcrError> {
+    if is_capturable_region(region) {
+        Ok(())
+    } else {
+        Err(OcrError::RecognitionFailed("empty or invalid capture region".into()))
+    }
+}
+
+/// One line found by a recognizer, with its box in normalized image coordinates
+/// (0..1, origin at the BOTTOM-left, as Vision reports `boundingBox`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecognizedTextLine {
+    pub text: String,
+    pub left: f64,
+    pub bottom: f64,
+    pub height: f64,
+}
+
+impl RecognizedTextLine {
+    /// Top edge in bottom-left coordinates: a larger value is higher on screen.
+    fn top_edge(&self) -> f64 {
+        self.bottom + self.height
+    }
+}
+
+/// Texts in reading order: top to bottom, then left to right on the same top edge.
+/// Blank texts are dropped; NaN coordinates sort as equal instead of panicking.
+pub fn texts_in_reading_order(mut lines: Vec<RecognizedTextLine>) -> Vec<String> {
+    lines.retain(|line| !line.text.trim().is_empty());
+    lines.sort_by(compare_reading_order);
+    lines.into_iter().map(|line| line.text).collect()
+}
+
+/// Reading-order comparison: higher top edge first, then smaller left edge.
+fn compare_reading_order(a: &RecognizedTextLine, b: &RecognizedTextLine) -> Ordering {
+    let by_top = b.top_edge().partial_cmp(&a.top_edge()).unwrap_or(Ordering::Equal);
+    by_top.then_with(|| a.left.partial_cmp(&b.left).unwrap_or(Ordering::Equal))
 }
 
 /// Finds the single sentence containing `term` in OCR lines. Wrapped lines are joined
@@ -182,7 +234,20 @@ fn starts_with_lowercase_letter(line: &str) -> bool {
     line.chars().next().is_some_and(char::is_lowercase)
 }
 
-/// Native recognizer for the current OS. Currently a stub on every platform.
+/// macOS: Vision text recognition.
+#[cfg(target_os = "macos")]
+pub fn platform_text_recognizer() -> Arc<dyn ScreenTextRecognizer> {
+    Arc::new(macos_vision::VisionTextRecognizer)
+}
+
+/// Windows: Windows.Media.Ocr text recognition.
+#[cfg(target_os = "windows")]
+pub fn platform_text_recognizer() -> Arc<dyn ScreenTextRecognizer> {
+    Arc::new(crate::capture::windows::WindowsMediaTextRecognizer)
+}
+
+/// Other systems: no native recognizer.
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn platform_text_recognizer() -> Arc<dyn ScreenTextRecognizer> {
     Arc::new(UnavailableTextRecognizer)
 }
@@ -192,19 +257,21 @@ pub fn platform_context_recognizer() -> OcrContextRecognizer {
     OcrContextRecognizer::new(platform_text_recognizer(), Duration::from_millis(OCR_TIMEOUT_MS))
 }
 
-/// STUB recognizer: native Vision (macOS) / Windows.Media.Ocr capture is not implemented yet.
-/// On macOS it still reports a missing Screen Recording permission first, so the caller
-/// can tell the two situations apart once a real backend lands.
+/// Recognizer for systems without a native backend. It still reports a missing Screen
+/// Recording permission first, so callers can tell the two situations apart.
 pub struct UnavailableTextRecognizer;
 
 impl ScreenTextRecognizer for UnavailableTextRecognizer {
     /// Always fails: permission missing (macOS) or no backend.
     fn recognize_lines(&self, _region: ScreenRect) -> Result<Vec<String>, OcrError> {
-        if !has_screen_recording_permission() {
-            return Err(OcrError::PermissionMissing);
-        }
+        ensure_screen_recording_permission()?;
         Err(OcrError::Unavailable)
     }
+}
+
+/// `Err(PermissionMissing)` when the screen cannot be captured for lack of permission.
+pub fn ensure_screen_recording_permission() -> Result<(), OcrError> {
+    if has_screen_recording_permission() { Ok(()) } else { Err(OcrError::PermissionMissing) }
 }
 
 /// macOS: Screen Recording permission, checked without prompting the user.
@@ -362,9 +429,12 @@ mod tests {
     }
 
     #[test]
-    fn cursor_band_is_clamped_at_screen_origin() {
+    fn cursor_band_keeps_negative_coordinates_of_secondary_displays() {
         let band = band_around_cursor(10.0, 5.0);
-        assert_eq!((band.x, band.y), (0.0, 0.0));
+        assert_eq!((band.x, band.y), (10.0 - CURSOR_BAND_WIDTH / 2.0, 5.0 - CURSOR_BAND_HEIGHT / 2.0));
+        let band = band_around_cursor(-1500.0, -300.0);
+        assert_eq!(band.x, -1500.0 - CURSOR_BAND_WIDTH / 2.0);
+        assert_eq!(band.y, -300.0 - CURSOR_BAND_HEIGHT / 2.0);
     }
 
     #[test]
@@ -380,8 +450,104 @@ mod tests {
     #[test]
     fn selection_region_handles_zero_height_and_origin() {
         let region = region_around_selection(ScreenRect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 });
-        assert_eq!((region.x, region.y), (0.0, 0.0));
+        assert_eq!((region.x, region.y), (-CURSOR_BAND_WIDTH / 2.0, -1.0));
+        assert_eq!(region.width, CURSOR_BAND_WIDTH);
         assert_eq!(region.height, 3.0);
+    }
+
+    #[test]
+    fn selection_region_on_display_left_of_main_stays_negative() {
+        let selection = ScreenRect { x: -1200.0, y: 400.0, width: 100.0, height: 18.0 };
+        let region = region_around_selection(selection);
+        assert!(region.x < -1200.0);
+        assert!(region.x + region.width > -1100.0);
+        assert_eq!(region.y, 382.0);
+    }
+
+    #[test]
+    fn selection_region_is_centered_horizontally_on_selection() {
+        let selection = ScreenRect { x: 1000.0, y: 100.0, width: 200.0, height: 10.0 };
+        let region = region_around_selection(selection);
+        assert_eq!(region.width, 200.0 + CURSOR_BAND_WIDTH);
+        assert_eq!(region.x + region.width / 2.0, 1100.0);
+    }
+
+    // --- is_capturable_region ---
+
+    #[test]
+    fn capturable_region_table() {
+        let rect = |x, y, width, height| ScreenRect { x, y, width, height };
+        assert!(is_capturable_region(&rect(0.0, 0.0, 10.0, 10.0)));
+        assert!(is_capturable_region(&rect(-1500.0, -200.0, 900.0, 60.0)));
+        assert!(!is_capturable_region(&rect(0.0, 0.0, 0.0, 10.0)));
+        assert!(!is_capturable_region(&rect(0.0, 0.0, 10.0, 0.0)));
+        assert!(!is_capturable_region(&rect(0.0, 0.0, -1.0, 10.0)));
+        assert!(!is_capturable_region(&rect(f64::NAN, 0.0, 10.0, 10.0)));
+        assert!(!is_capturable_region(&rect(0.0, f64::INFINITY, 10.0, 10.0)));
+        assert!(!is_capturable_region(&rect(0.0, 0.0, f64::INFINITY, 10.0)));
+    }
+
+    #[test]
+    fn ensure_capturable_region_maps_to_recognition_failed() {
+        assert_eq!(ensure_capturable_region(&REGION), Ok(()));
+        let empty = ScreenRect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 };
+        assert!(matches!(ensure_capturable_region(&empty), Err(OcrError::RecognitionFailed(_))));
+    }
+
+    #[test]
+    fn regions_built_from_plausible_inputs_are_capturable() {
+        assert!(is_capturable_region(&band_around_cursor(-20.0, -20.0)));
+        let zero = ScreenRect { x: 5.0, y: 5.0, width: 0.0, height: 0.0 };
+        assert!(is_capturable_region(&region_around_selection(zero)));
+    }
+
+    // --- texts_in_reading_order ---
+
+    /// Builds a recognized line from its normalized box (bottom-left origin).
+    fn line(text: &str, left: f64, bottom: f64, height: f64) -> RecognizedTextLine {
+        RecognizedTextLine { text: text.to_string(), left, bottom, height }
+    }
+
+    #[test]
+    fn lines_are_sorted_top_to_bottom() {
+        let unordered = vec![line("third", 0.0, 0.1, 0.2), line("first", 0.0, 0.7, 0.2), line("second", 0.0, 0.4, 0.2)];
+        assert_eq!(texts_in_reading_order(unordered), vec!["first", "second", "third"]);
+    }
+
+    #[test]
+    fn lines_with_same_top_are_sorted_left_to_right() {
+        let row = vec![line("right", 0.6, 0.5, 0.2), line("left", 0.1, 0.5, 0.2)];
+        assert_eq!(texts_in_reading_order(row), vec!["left", "right"]);
+    }
+
+    #[test]
+    fn taller_line_with_higher_top_edge_comes_first() {
+        // Same bottom, but the taller box reaches higher on screen.
+        let lines = vec![line("short", 0.0, 0.2, 0.1), line("tall", 0.0, 0.2, 0.5)];
+        assert_eq!(texts_in_reading_order(lines), vec!["tall", "short"]);
+    }
+
+    #[test]
+    fn blank_lines_are_dropped_and_empty_input_is_empty() {
+        let lines = vec![line("  ", 0.0, 0.9, 0.1), line("kept", 0.0, 0.5, 0.1), line("", 0.0, 0.1, 0.1)];
+        assert_eq!(texts_in_reading_order(lines), vec!["kept"]);
+        assert_eq!(texts_in_reading_order(Vec::new()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn nan_coordinates_do_not_panic() {
+        let lines = vec![line("a", f64::NAN, f64::NAN, 0.1), line("b", 0.0, 0.5, 0.1)];
+        assert_eq!(texts_in_reading_order(lines).len(), 2);
+    }
+
+    #[test]
+    fn ordered_vision_lines_feed_the_sentence_matcher() {
+        let unordered = vec![line("rate doubled.", 0.0, 0.1, 0.3), line("Our burn", 0.0, 0.6, 0.3)];
+        let ordered = texts_in_reading_order(unordered);
+        assert_eq!(
+            extract_sentence_from_ocr_lines(&ordered, "burn rate").as_deref(),
+            Some("Our burn rate doubled.")
+        );
     }
 
     // --- timeout runner ---

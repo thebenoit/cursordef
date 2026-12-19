@@ -63,6 +63,16 @@ pub fn scale_factor_at_physical_point(x: f64, y: f64) -> f64 {
     scale_factor_from_dpi(dpi_x)
 }
 
+/// Scale factor of the monitor under the mouse cursor (1.0 when the cursor is unknown).
+pub fn scale_factor_under_cursor() -> f64 {
+    let mut point = POINT::default();
+    // SAFETY: `point` is a valid out-pointer.
+    if unsafe { GetCursorPos(&mut point) }.is_err() {
+        return 1.0;
+    }
+    scale_factor_at_physical_point(f64::from(point.x), f64::from(point.y))
+}
+
 /// Mouse cursor position converted to logical pixels of its monitor.
 pub fn logical_cursor_position() -> Option<(f64, f64)> {
     let mut point = POINT::default();
